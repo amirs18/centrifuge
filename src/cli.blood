@@ -33,7 +33,7 @@ pub fn help() -> str {
     text.push("  --min-severity LEVEL    Filter findings by info, low, medium, or high\n")
     text.push("  --jobs N                Parallel frontend workers (1–64, default 1)\n")
     text.push("  --min-tokens N          Clone window size (8–1000000, default 30)\n")
-    text.push("  --fail-under SCORE      Fail when health falls below this score (0.1.2)\n")
+    text.push("  --fail-under SCORE      Fail when health falls below this score (0–100)\n")
     text.push("  --quiet                 Show only totals in text output\n")
     text.push("  --verbose               Show discovery information on stderr\n")
     text.push("  --no-color              Use plain text (the default)\n")
