@@ -32,3 +32,12 @@ jobs:
         run: |
           tests/integration.sh
           ./centrifuge audit src --quiet
+      - name: Package Linux release binary
+        run: |
+          mkdir -p dist
+          tar -czf dist/centrifuge-linux-x86_64.tar.gz centrifuge
+      - uses: actions/upload-artifact@v4
+        with:
+          name: centrifuge-linux-x86_64
+          path: dist/centrifuge-linux-x86_64.tar.gz
+          if-no-files-found: error

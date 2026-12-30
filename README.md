@@ -2,7 +2,9 @@
 
 # Centrifuge
 
-Centrifuge is a deterministic static analyzer for Anomaly's Blood language, written in Blood. It takes inspiration from [Fallow](https://github.com/fallow-rs/fallow) and targets Blood source and project conventions.
+Centrifuge is a deterministic static analyzer for Anomaly's Blood language, written in Blood.
+
+**Inspired by [Fallow](https://github.com/fallow-rs/fallow).** Credit to the Fallow project and its contributors for the code-health workflow that shaped Centrifuge's approach to duplication, dead code, complexity, architecture, and actionable reports.
 
 See [the roadmap](ROADMAP.md) for progress, [the architecture](ARCHITECTURE.md) for the analysis pipeline, and [the metrics reference](docs/metrics.md) for score definitions.
 
@@ -17,6 +19,8 @@ blood build --release -o centrifuge
 ./centrifuge check --format json --output report.json
 ./centrifuge audit --fail-under 80
 ```
+
+Download the platform archive from the [GitHub releases](https://github.com/amirs18/centrifuge/releases), or build from source as above.
 
 The CLI runs `check` by default. Run `./centrifuge --help` for the current commands and options. It accepts regular `.blood` files and directories. Directory discovery skips hidden entries, symlinks, `build`, `fixtures`, and package/workspace manifests. Point directly at a fixture directory to analyze it. Repeat `--exclude` for root-relative paths or basenames.
 
@@ -59,3 +63,7 @@ Use `--baseline report.json` with `check`, `health`, or `audit` to get health an
 ```
 
 SARIF reports follow [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html). Parallel workers preserve source order. The opt-in frontend cache is local, stores source text, and reuses parsed files by verified content. Use a trusted directory. See [benchmarks](benchmarks/README.md) for measured costs and hardware.
+
+## Evaluation
+
+See the [repository corpus results](benchmarks/corpus.md) for runs against external Blood projects and the [coding-agent benchmark](benchmarks/agents/README.md) for the paired source-triage tasks.
