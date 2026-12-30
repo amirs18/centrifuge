@@ -284,3 +284,21 @@ test "boolean literals match other booleans without participating in identifier 
     assert report.families[0].occurrence_count == 2
     assert report.families[0].occurrences[1].path == "right.blood"
 }
+
+test "literal tables do not seed clone families and adjacent operations remain searchable" {
+    let source: str = "namespace lookup\nfn first() -> u64 { let data = ["
+    for i in 0..2048u64 { source.push("$i,") }
+    source.push("]; let total = data.len() + 2; if total > 5 { return total * 3 }; total + 8 }\n")
+    source.push("fn second() -> u64 { let other = unpack([")
+    for i in 0..2048u64 { source.push("${i + 3},") }
+    source.push("]); let total = other.len() + 2; if total > 5 { return total * 3 }; total + 8 }")
+    let file = centrifuge.frontend.parse("table.blood", source)
+    let report = centrifuge.duplication.detect([file], 20)
+    assert report.families.len() >= 1
+    assert report.families.len() <= 2
+    // The table may share an adjacent operation-bearing boundary window. It
+    // must never produce a clone family made solely of literal entries.
+    for group in report.families {
+        assert group.token_count < 50
+    }
+}

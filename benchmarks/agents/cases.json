@@ -1,0 +1,33 @@
+[
+  {
+    "id": "blood-web-shared-rendering",
+    "checkout": "blood-web",
+    "repository": "https://github.com/anomalyco/blood-web",
+    "commit": "84b98590412bd3a321cf437b4eb7f6838eec04ff",
+    "task": "Find the other named function that repeats the setup and nested grid traversal of refine_bake_wall. Report the duplicate function's name, repository-relative file, and one line inside the repeated region. Briefly identify a safe extraction boundary.",
+    "checks": {"function": "refine_overlay_wall", "file": "examples/blood-lang/app/ex_refinements_art.blood", "line_min": 397, "line_max": 412}
+  },
+  {
+    "id": "batatui-cross-file-reuse",
+    "checkout": "batatui",
+    "repository": "https://github.com/orhun/batatui",
+    "commit": "95bb3ad728ccc5aeb2da0637367935da30db513e",
+    "task": "Find the function in another Blood file that repeats the chart axis and data-series setup used by chart_app. Report that function's name, repository-relative file, and one line inside the repeated chart setup. Briefly identify what the callers need to keep configurable.",
+    "checks": {"function": "Program.dashboard", "file": "src/apps/demo.blood", "line_min": 85, "line_max": 92}
+  },
+  {
+    "id": "vein-direct-callers",
+    "checkout": "vein",
+    "repository": "https://github.com/AidenGeunGeun/Vein",
+    "commit": "ef0fa3ee3c36af08c2baff8187bcc415663c3f75",
+    "task": "Prepare a signature-change impact review for audio.split. List every named non-test function that directly invokes the qualified name audio.split, with its repository-relative file. Exclude test blocks and declarations. Give the answer as a callers array of objects with function and file keys.",
+    "checks": {
+      "callers": [
+        {"function": "Audible.finish_side", "file": "app/sides.blood"},
+        {"function": "run", "file": "engine/measure/main.blood"},
+        {"function": "answer", "file": "engine/main.blood"},
+        {"function": "Clip.of", "file": "engine/tuning.blood"}
+      ]
+    }
+  }
+]

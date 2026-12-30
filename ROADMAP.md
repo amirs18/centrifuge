@@ -36,3 +36,10 @@
 - [ ] Control-flow-based complexity, typed effect propagation, and ownership or copying diagnostics backed by semantic evidence.
 - [ ] Broader structural similarity across edits that change the body shape and refactoring estimates across overlapping families.
 - [ ] More real-project benchmark runs near the target sizes, release packaging across supported platforms, and downstream SARIF consumer testing.
+
+## Publication and external evaluation
+
+- [x] Publish the public source repository and submit it to the Blood.so directory.
+- [x] Scan pinned external Blood repositories and verify a baseline gate against a controlled change.
+- [x] Run paired coding-agent discovery trials and publish their outcomes.
+- [x] Fix the clone-seeding slowdown found on the external corpus.

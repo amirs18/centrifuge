@@ -100,16 +100,18 @@ priv fn matching(files: Vec<centrifuge.frontend.File>, a: Window, b: Window) -> 
     (length, exact)
 }
 
+priv fn operation(text: str) -> bool {
+    text == "=" || text == "if" || text == "for" || text == "while" ||
+        text == "match" || text == "return" || text == "(" || text == "+=" ||
+        text == "?" || text == "+" || text == "-" || text == "*" || text == "/"
+}
+
 priv fn meaningful(file: centrifuge.frontend.File, start: u64, length: u64) -> bool {
     let distinct: Set<str> = []
     let operations: u64 = 0
     for i in start..(start + length) {
         let t = file.tokens[i]
-        if t.text == "=" || t.text == "if" || t.text == "for" || t.text == "while" ||
-            t.text == "match" || t.text == "return" || t.text == "(" || t.text == "+=" ||
-            t.text == "?" || t.text == "+" || t.text == "-" || t.text == "*" || t.text == "/" {
-            operations += 1
-        }
+        if operation(t.text) { operations += 1 }
         if !distinct.contains(t.text) { distinct.insert(t.text.clone()) }
         if operations >= 3 && distinct.len() >= 8 { return true }
     }
@@ -237,11 +239,15 @@ priv fn search_body(files: Vec<centrifuge.frontend.File>, positions: Vec<Vec<u64
     mut windows: Map<u64, Bucket>, mut seeds: Vec<Seed>, mut groups: Vec<Group>, mut group_index: Map<str, u64>, mut lines: Vec<Set<u64>>) {
     let ids: Vec<u64> = []
     let next: Vec<u64> = []
+    let operation_prefix: Vec<u64> = [0]
     let width = end - start
     ids.reserve(width)
     next.reserve(width)
+    operation_prefix.reserve(width)
     for i in start..end {
-        ids.push(normalized(files[file].tokens[i]))
+        let token = files[file].tokens[i]
+        ids.push(normalized(token))
+        operation_prefix.push(operation_prefix[i - start] + if operation(token.text) { 1 } else { 0 })
         next.push(width)
         let prior = positions[file][i]
         if prior > start { next[prior - start - 1] = i - start }
@@ -266,7 +272,9 @@ priv fn search_body(files: Vec<centrifuge.frontend.File>, positions: Vec<Vec<u64
             let d = distance(positions[file][start + entering], start + entering, start + i)
             hash = hash.wrapping_mul(BASE).wrapping_add(ids[entering].wrapping_add(d.wrapping_mul(DISTANCE_SALT)))
         }
-        if i < skip_until { continue }
+        // Data-only windows cannot anchor a useful clone. Indexing them opens large buckets
+        // of interchangeable literals, even when the full match eventually fails the filter.
+        if i < skip_until || operation_prefix[i] == operation_prefix[i + minimum] { continue }
         let current = Window { file, start: start + i, end }
         let bucket = windows.get_cloned(hash)
         let found = false

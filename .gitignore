@@ -3,3 +3,6 @@
 /.blood-store/
 /centrifuge
 /build/
+
+# Python benchmark bytecode
+__pycache__/
