@@ -1,0 +1,9 @@
+namespace sample.third
+
+pub fn adjust_copy(input: u64) -> u64 {
+    let subtotal = input + 10
+    if subtotal > 20 {
+        return subtotal * 2
+    }
+    subtotal + 4
+}

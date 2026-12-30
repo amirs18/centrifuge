@@ -1,0 +1,286 @@
+namespace centrifuge
+
+test "lexer skips comments and retains supported strings as one token" {
+    let source = r####"namespace test_suite.demo
+// fn ignored() { ?? }
+pub fn actual() -> str {
+    let x = r##"{"## // raw quote
+    let y = "$${1} ${"hi"}"
+    let z = """
+        a { b
+        """
+    z
+}
+"####
+    let file = centrifuge.frontend.parse("syntax.blood", source)
+    assert file.problems.len() == 0
+    assert file.functions.len() == 1
+    assert file.functions[0].name == "actual"
+    assert file.module == "test_suite.demo"
+    assert file.tokens[file.functions[0].first].span.start.line == 3
+    assert file.lines == 10
+}
+
+test "function extraction handles methods, type arguments, tuple parameters and effect rows" {
+    let source = r#"namespace example
+pub fn Box.get<T>(self: Box<T>, pair: (u64, u64), nums: Map<u64, Vec<u64>>) -> u64
+    needs { std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    if true { return 1 }
+    0
+}
+priv fn simple() -> u64 { 2 }
+"#
+    let file = centrifuge.frontend.parse("methods.blood", source)
+    assert file.problems.len() == 0
+    assert file.functions.len() == 2
+    assert file.functions[0].name == "Box.get"
+    assert file.functions[0].parameters == 3
+    assert file.functions[1].parameters == 0
+}
+
+test "malformed delimiters and literals cause structured frontend errors" {
+    let one = centrifuge.frontend.parse("bad.blood", "fn missing() { [1, 2) }")
+    let two = centrifuge.frontend.parse("broken.blood", "fn missing() { \"unclosed")
+    assert one.problems.len() > 0
+    assert two.problems.len() > 0
+    let report = centrifuge.analysis.run([one, two], "check", 30, "info")
+    assert report.health.overall is .None
+    assert report.totals.parse_errors > 0
+    assert report.diagnostics[0].rule_id == "CF001"
+}
+
+test "metrics count conditions and nesting while ignoring comments and literals" {
+    let file = centrifuge.frontend.parse("complex.blood", r#"fn f(x: u64) -> u64 {
+    // if while &&
+    let words = "while true || if then"
+    if x == 2 || x == 5 {
+        while x > 1 { return x }
+    }
+    x
+}
+fn g() -> u64 { 1 }"#)
+    let m = centrifuge.metrics.calculate(file, file.functions[0])
+    let simple = centrifuge.metrics.calculate(file, file.functions[1])
+    assert m.cyclomatic == 4
+    assert m.nesting_depth == 2
+    assert m.returns == 1
+    assert m.length == 8
+    assert m.parameters == 1
+    assert m.halstead_volume > 0.0
+    assert simple.cyclomatic == 1
+    assert simple.maintainability > m.maintainability
+}
+
+test "clone verification groups exact and renamed bodies and merges line coverage" {
+    let a = centrifuge.frontend.parse("a.blood", "fn f(a: u64) -> u64 {\n let t = a + 1; if t > 2 { return t * 3 }; t + 4\n}")
+    let b = centrifuge.frontend.parse("b.blood", "fn g(b: u64) -> u64 {\n let s = b + 9; if s > 8 { return s * 7 }; s + 6\n}")
+    let c = centrifuge.frontend.parse("c.blood", "fn h(a: u64) -> u64 {\n let t = a + 1; if t > 2 { return t * 3 }; t + 4\n}")
+    let found = centrifuge.duplication.detect([a, b, c], 15)
+    assert found.families.len() == 1
+    assert found.families[0].kind == "normalized"
+    assert found.families[0].occurrence_count == 3
+    assert !found.families[0].occurrences[1].exact_to_first
+    assert found.families[0].occurrences[2].exact_to_first
+    assert found.families[0].estimated_removable_lines == 2
+    assert found.duplicated_lines == 3
+}
+
+test "inconsistent renaming and short boilerplate are excluded" {
+    let a = centrifuge.frontend.parse("a.blood", "fn f(a: u64) -> u64 { let t = a + 1; if t > 2 { return t * 3 }; t + 4 }")
+    let b = centrifuge.frontend.parse("b.blood", "fn g(a: u64) -> u64 { let t = a + 1; if a > 2 { return t * 3 }; t + 4 }")
+    let c = centrifuge.frontend.parse("c.blood", "fn h(a: u64) -> u64 { a } fn i(a: u64) -> u64 { a }")
+    let found = centrifuge.duplication.detect([a, b, c], 20)
+    assert found.families.len() == 0
+    assert found.duplicated_lines == 0
+}
+
+test "clone verification finds repeated blocks inside one function" {
+    let file = centrifuge.frontend.parse("blocks.blood", "fn f(a: u64) -> u64 {\n let t = a + 1; if t > 2 { return t * 3 };\n let t = a + 1; if t > 2 { return t * 3 };\n t\n}")
+    let found = centrifuge.duplication.detect([file], 17)
+    assert found.families.len() == 1
+    assert found.families[0].kind == "exact"
+    assert found.duplicated_lines == 2
+}
+
+test "cli validates formats, threshold bounds, and conflicting paths" {
+    let opts = centrifuge.cli.parse(["audit", "./src", "--format", "json", "--min-tokens", "50", "--fail-under", "80"])?
+    assert opts.command == "audit"
+    assert opts.path == "./src"
+    assert opts.format == "json"
+    assert opts.min_tokens == 50
+    assert opts.fail_under is .Some(80)
+    let bad_format: Option<centrifuge.cli.Options> = try { centrifuge.cli.parse(["--format", "yaml"])? }
+    let bad_limit: Option<centrifuge.cli.Options> = try { centrifuge.cli.parse(["--fail-under", "101"])? }
+    let bad_path: Option<centrifuge.cli.Options> = try { centrifuge.cli.parse(["src", "--path", "other"])? }
+    assert bad_format is .None
+    assert bad_limit is .None
+    assert bad_path is .None
+}
+
+test "source resolution counts distinct callers, qualified calls and dependency edges" {
+    let core = centrifuge.frontend.parse("core.blood", "namespace example.core\npriv fn inc(a: u64) -> u64 { a + 1 }\npub fn calc(x: u64) -> u64 { inc(x) }")
+    let api = centrifuge.frontend.parse("api.blood", "namespace example.api\npub fn start(x: u64) -> u64 { example.core.calc(x) + example.core.calc(x) }\npub fn other(x: u64) -> u64 { example.core.calc(x) }")
+    let result = centrifuge.symbols.analyze([core, api])
+    assert result.symbols[0].calls == 1
+    assert result.symbols[1].calls == 3
+    assert result.symbols[1].cross_module_calls == 3
+    assert result.symbols[1].callers == 2
+    assert result.graph.dependencies.len() == 1
+    assert result.graph.dependencies[0].source == "example.api"
+    assert result.graph.dependencies[0].target == "example.core"
+    assert result.graph.dependencies[0].references == 3
+    assert result.single_use.len() == 1
+    assert result.unused_private.len() == 0
+}
+
+test "private unused candidates exclude public roots, methods, generated namespaces and indirect references" {
+    let api = centrifuge.frontend.parse("api.blood", r#"namespace example
+priv fn obsolete() -> u64 { 1 }
+pub fn exported() -> u64 { 2 }
+priv fn main() -> u64 { exported() }
+priv fn Thing.method() -> u64 { 3 }
+priv fn indirect() -> u64 { 4 }
+const item = indirect
+test "a test can refer to a private definition" { assert indirect() == 4 }
+"#)
+    let generated = centrifuge.frontend.parse("dyn.blood", r#"namespace dynamic
+@derive(Clone)
+struct A {}
+priv fn generated_helper() -> u64 { 5 }
+"#)
+    let result = centrifuge.symbols.analyze([api, generated])
+    assert result.unused_private.len() == 1
+    assert result.symbols[result.unused_private[0]].name == "obsolete"
+    assert result.symbols[4].references == 2
+}
+
+test "calls through shadowing parameters are excluded from the call graph" {
+    let file = centrifuge.frontend.parse("shadow.blood", r#"namespace example
+priv fn f() -> u64 { 1 }
+pub fn caller(f: || -> u64) -> u64 { f() }
+"#)
+    let result = centrifuge.symbols.analyze([file])
+    assert result.graph.calls.len() == 0
+    assert result.unused_private.len() == 0
+}
+
+test "opaque string interpolation keeps a private function out of dead-code findings" {
+    let file = centrifuge.frontend.parse("interpolation.blood", r#"namespace example
+priv fn count() -> u64 { 3 }
+pub fn message() -> str { "Count is ${count()}" }
+"#)
+    let result = centrifuge.symbols.analyze([file])
+    assert result.unused_private.len() == 0
+}
+
+test "dead code rules find simple locals, private declarations, and explicit unreachable statements" {
+    let file = centrifuge.frontend.parse("dead.blood", r#"namespace example
+priv struct Orphan {}
+priv const OLD: u64 = 5
+pub struct Visible {}
+pub fn example(x: u64) -> u64 {
+    let _deliberate = 1
+    let unused = 2
+    let used = x + 1
+    if x > 1 { return used }
+    { return used; x + used }
+}
+"#)
+    let issues = centrifuge.dead_code.find([file])
+    assert issues.len() == 4
+    assert issues[0].rule_id == "CF302"
+    assert issues[1].rule_id == "CF302"
+    assert issues[2].rule_id == "CF303"
+    assert issues[3].rule_id == "CF304"
+}
+
+test "architecture detects a witnessed dependency cycle and excludes isolated nodes" {
+    let a = centrifuge.frontend.parse("a.blood", "namespace demo.a\npub fn first() -> u64 { demo.b.second() }")
+    let b = centrifuge.frontend.parse("b.blood", "namespace demo.b\npub fn second() -> u64 { demo.a.first() }")
+    let c = centrifuge.frontend.parse("c.blood", "namespace demo.c\npub fn separate() -> u64 { 1 }")
+    let analysis = centrifuge.analysis.run([a, b, c], "architecture", 30, "info")
+    assert analysis.architecture.cycles.len() == 1
+    assert analysis.architecture.cycles[0].witness.len() == 3
+    assert analysis.architecture.cycles[0].witness[0] == "demo.a"
+    assert analysis.architecture.cycles[0].witness[2] == "demo.a"
+    assert analysis.architecture.modules[0].fan_in == 1
+    assert analysis.architecture.modules[2].instability is .None
+    assert analysis.diagnostics[0].rule_id == "CF401"
+}
+
+test "architecture boundary rules use namespace segments and config rejects invalid fields" {
+    let a = centrifuge.frontend.parse("a.blood", "namespace demo.front.ui\npub fn first() -> u64 { demo.model.second() + demo.model_extra.third() }")
+    let b = centrifuge.frontend.parse("b.blood", "namespace demo.model\npub fn second() -> u64 { 2 }")
+    let c = centrifuge.frontend.parse("c.blood", "namespace demo.model_extra\npub fn third() -> u64 { 3 }")
+    let settings = centrifuge.config.decode(r#"{"forbid_dependencies":[{"from_namespace":"demo.front","to_namespace":"demo.model"}]}"#)?
+    let report = centrifuge.analysis.run([a, b, c], "architecture", 30, "info", settings)
+    assert report.diagnostics.len() == 1
+    assert report.diagnostics[0].rule_id == "CF403"
+    let bad: Option<centrifuge.config.Settings> = try { centrifuge.config.decode(r#"{"other":42}"#)? }
+    assert bad is .None
+}
+
+test "flow metrics count nested decisions, arms, and declared service and failure rows" {
+    let file = centrifuge.frontend.parse("effects.blood", r#"fn calculate(a: u64) -> u64 needs { First, Second } fails { Bad } {
+    if a > 0 {
+        match a { 1 => 4, 2 => 5, _ => 6 }
+    } else {
+        provide { Real } { try { ping()? } catch { Bad {} => 0 } }
+    }
+}
+"#)
+    let m = centrifuge.metrics.calculate(file, file.functions[0])
+    assert m.cyclomatic == 6
+    assert m.cognitive > 3
+    assert m.declared_services == 2
+    assert m.declared_failures == 1
+    assert m.provide_blocks == 1
+    assert m.catch_blocks == 1
+}
+
+test "structural similarities distinguish inconsistent bindings without adding duplicate lines" {
+    let a = centrifuge.frontend.parse("a.blood", "fn a(p: u64) -> u64 { let x = p + 1; if x > 2 { return x * 3 }; if x > 4 { return p + 9 }; x }")
+    let b = centrifuge.frontend.parse("b.blood", "fn b(p: u64) -> u64 { let x = p + 1; if p > 2 { return x * 3 }; if x > 4 { return p + 9 }; x }")
+    let c = centrifuge.frontend.parse("c.blood", "fn c(p: u64) -> u64 { let x = p + 1; if x > 2 { return x * 3 }; if x > 4 { return p + 9 }; x }")
+    let shapes = centrifuge.duplication.detect_shapes([a, b, c], 24)
+    assert shapes.len() == 1
+    assert shapes[0].functions.len() == 3
+    assert !shapes[0].functions[1].exact_to_first
+    assert shapes[0].functions[2].exact_to_first
+}
+
+test "rolling clone seeds reset identifier history at window boundaries" {
+    let a = centrifuge.frontend.parse("left.blood", r#"fn first(a: u64) -> u64 {
+    let a = a * 2
+    foo(a)
+    let x = a + 1
+    if x > 2 { return x * 3 }
+    x + 4
+}
+"#)
+    let b = centrifuge.frontend.parse("right.blood", r#"fn second(b: u64) -> u64 {
+    if b == 0 { return 0 }
+    let y = b + 8
+    if y > 9 { return y * 7 }
+    y + 6
+}
+"#)
+    let report = centrifuge.duplication.detect([a, b], 15)
+    assert report.families.len() == 1
+    assert report.families[0].kind == "normalized"
+    assert report.families[0].token_count == 19
+    assert report.families[0].occurrences[0].span.start.line == 4
+    assert report.families[0].occurrences[1].span.start.line == 3
+}
+
+test "boolean literals match other booleans without participating in identifier renames" {
+    let left = centrifuge.frontend.parse("left.blood", "fn a(p: bool) -> u64 { let x = true; if x || p { return 42 }; 4 }")
+    let right = centrifuge.frontend.parse("right.blood", "fn b(q: bool) -> u64 { let y = false; if y || q { return 41 }; 5 }")
+    let variable = centrifuge.frontend.parse("other.blood", "fn c(q: bool) -> u64 { let y = q; if y || q { return 41 }; 5 }")
+    let report = centrifuge.duplication.detect([left, right, variable], 15)
+    assert report.families.len() == 1
+    assert report.families[0].occurrence_count == 2
+    assert report.families[0].occurrences[1].path == "right.blood"
+}

@@ -1,0 +1,139 @@
+namespace centrifuge.cli
+
+pub struct Error { pub message: str }
+
+pub struct Options {
+    pub command: str = "check",
+    pub path: str = ".",
+    pub format: str = "text",
+    pub output: str = "",
+    pub config: str = "",
+    pub baseline: str = "",
+    pub cache: str = "",
+    pub exclusions: Vec<str> = [],
+    pub min_tokens: u64 = 30,
+    pub jobs: u64 = 1,
+    pub min_severity: str = "info",
+    pub fail_under: Option<u64> = .None,
+    pub quiet: bool = false,
+    pub verbose: bool = false,
+    pub help: bool = false,
+    pub version: bool = false,
+}
+
+pub fn help() -> str {
+    let text: str = "Centrifuge 0.1.0\n\nUsage: centrifuge [check|health|dupes|reuse|complexity|dead-code|architecture|graph|audit|init] [PATH] [OPTIONS]\n\n"
+    text.push("  --path PATH             Analyze a directory or .blood file (default .)\n")
+    text.push("  --format FORMAT         text, json, sarif, or mermaid/dot for graph\n")
+    text.push("  --baseline PATH         Compare against a previous JSON check report\n")
+    text.push("  --cache DIR             Reuse parsed files from this local cache\n")
+    text.push("  --config PATH           Read configuration from this file\n")
+    text.push("  --output PATH           Write the report to a file\n")
+    text.push("  --exclude PATH          Exclude a root-relative path or basename (repeatable)\n")
+    text.push("  --min-severity LEVEL    Filter findings by info, low, medium, or high\n")
+    text.push("  --jobs N                Parallel frontend workers (1–64, default 1)\n")
+    text.push("  --min-tokens N          Clone window size (8–1000000, default 30)\n")
+    text.push("  --fail-under SCORE      Fail when health falls below this score (0–100)\n")
+    text.push("  --quiet                 Show only totals in text output\n")
+    text.push("  --verbose               Show discovery information on stderr\n")
+    text.push("  --no-color              Use plain text (the default)\n")
+    text.push("  -h, --help              Show this help\n")
+    text.push("  -V, --version           Show the version\n")
+    text
+}
+
+priv fn command(arg: str) -> bool {
+    arg == "check" || arg == "health" || arg == "dupes" || arg == "complexity" || arg == "audit" ||
+        arg == "reuse" || arg == "dead-code" || arg == "architecture" || arg == "graph" || arg == "init"
+}
+
+priv fn value_flag(arg: str) -> bool {
+    arg == "--path" || arg == "--format" || arg == "--output" || arg == "--exclude" ||
+        arg == "--min-severity" || arg == "--min-tokens" || arg == "--fail-under" || arg == "--config" || arg == "--baseline" || arg == "--cache" || arg == "--jobs"
+}
+
+priv fn number(flag: str, value: str, lo: u64, hi: u64) -> u64 fails { Error } {
+    let n = try { std.num.parse_u64(value)? } catch {
+        std.Malformed { .. } => fail Error { message: "Expected an integer for $flag" }
+        std.Overflow { .. } => fail Error { message: "Value out of range for $flag" }
+    }
+    if n < lo || n > hi { fail Error { message: "$flag expects a value from $lo through $hi" } }
+    n
+}
+
+priv fn read_flag(mut opts: Options, flag: str, value: str) fails { Error } {
+    match flag {
+        "--path" => { opts.path = value.clone() }
+        "--format" => {
+            if value != "text" && value != "json" && value != "mermaid" && value != "dot" && value != "sarif" { fail Error { message: "Unsupported report format: $value" } }
+            opts.format = value.clone()
+        }
+        "--output" => { opts.output = value.clone() }
+        "--config" => { opts.config = value.clone() }
+        "--baseline" => { opts.baseline = value.clone() }
+        "--cache" => { opts.cache = value.clone() }
+        "--exclude" => { opts.exclusions.push(value.clone()) }
+        "--min-severity" => {
+            if !centrifuge.analysis.valid_severity(value) { fail Error { message: "Unknown severity: $value" } }
+            opts.min_severity = value.clone()
+        }
+        "--jobs" => { opts.jobs = number(flag, value, 1, 64)? }
+        "--min-tokens" => { opts.min_tokens = number(flag, value, 8, 1000000)? }
+        "--fail-under" => { opts.fail_under = .Some(number(flag, value, 0, 100)?) }
+        _ => fail Error { message: "Unknown option: $flag" },
+    }
+}
+
+pub fn parse(args: Vec<str>) -> Options fails { Error } {
+    let opts = Options {}
+    let has_path = false
+    let has_command = false
+    let positional = false
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i]
+        if !positional && arg == "--" {
+            positional = true
+        } else if !positional && value_flag(arg) {
+            if i + 1 >= args.len() || args[i + 1] == "" || std.text.starts_with(args[i + 1], "--") {
+                fail Error { message: "Missing value for $arg" }
+            }
+            if arg == "--path" && has_path { fail Error { message: "Choose one analysis path" } }
+            i += 1
+            read_flag(mut opts, arg, args[i])?
+            if arg == "--path" { has_path = true }
+        } else if !positional && (arg == "--help" || arg == "-h") {
+            opts.help = true
+        } else if !positional && (arg == "--version" || arg == "-V") {
+            opts.version = true
+        } else if !positional && arg == "--quiet" {
+            opts.quiet = true
+        } else if !positional && arg == "--verbose" {
+            opts.verbose = true
+        } else if !positional && arg == "--no-color" {
+            // Output is always plain text.
+        } else if !positional && std.text.starts_with(arg, "-") {
+            fail Error { message: "Unknown option: $arg" }
+        } else if !positional && !has_command && !has_path && command(arg) {
+            opts.command = arg.clone()
+            has_command = true
+        } else if !has_path && arg != "" {
+            opts.path = arg.clone()
+            has_path = true
+        } else {
+            fail Error { message: "Unexpected argument: $arg" }
+        }
+        i += 1
+    }
+    if !opts.help && !opts.version && opts.command == "graph" && opts.format == "sarif" {
+        fail Error { message: "SARIF is a findings format. Use graph with json, mermaid, or dot." }
+    }
+    if !opts.help && !opts.version && opts.command != "graph" && (opts.format == "mermaid" || opts.format == "dot") {
+        fail Error { message: "Graph formats require the graph command" }
+    }
+    if !opts.help && !opts.version && opts.baseline != "" && opts.command != "check" &&
+        opts.command != "health" && opts.command != "audit" {
+        fail Error { message: "Baselines require check, health, or audit" }
+    }
+    opts
+}

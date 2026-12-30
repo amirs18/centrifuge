@@ -1,0 +1,22 @@
+Centrifuge — Blood Code Health
+
+Project health          100/100
+Maintainability         100/100
+Complexity              100/100
+Duplication health      100/100
+Modularity              100/100
+Dependency health       100/100
+Dead code health        100/100
+Observed code reuse     unavailable
+
+Files analyzed          1
+Functions               1
+Physical lines          3
+Code lines              2
+Duplicated lines        0 (0.00%)
+Clone families          0
+Complexity hotspots     0
+Unused private functions 0
+Module dependencies     0
+Circular dependencies   0
+Frontend errors         0

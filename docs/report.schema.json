@@ -1,0 +1,915 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Centrifuge analysis report, schema version 1",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "scope",
+    "min_tokens",
+    "comparison",
+    "health",
+    "totals",
+    "modules",
+    "files",
+    "clone_families",
+    "structural_similarities",
+    "diagnostics",
+    "symbols",
+    "graph",
+    "architecture",
+    "unused_private_functions",
+    "single_use_private_functions"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "scope": {
+      "enum": [
+        "check",
+        "health",
+        "dupes",
+        "reuse",
+        "complexity",
+        "dead-code",
+        "architecture",
+        "graph",
+        "audit"
+      ]
+    },
+    "min_tokens": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "comparison": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/comparison"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "health": {
+      "$ref": "#/$defs/health"
+    },
+    "totals": {
+      "$ref": "#/$defs/totals"
+    },
+    "modules": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/module"
+      }
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/file"
+      }
+    },
+    "clone_families": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/family"
+      }
+    },
+    "structural_similarities": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/similarity"
+      }
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/diagnostic"
+      }
+    },
+    "symbols": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/symbol"
+      }
+    },
+    "graph": {
+      "$ref": "#/$defs/graph"
+    },
+    "architecture": {
+      "$ref": "#/$defs/architecture"
+    },
+    "unused_private_functions": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "single_use_private_functions": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "$defs": {
+    "position": {
+      "type": "object",
+      "required": [
+        "line",
+        "column",
+        "utf16_column",
+        "byte"
+      ],
+      "properties": {
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "utf16_column": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "byte": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "span": {
+      "type": "object",
+      "required": [
+        "start",
+        "end"
+      ],
+      "properties": {
+        "start": {
+          "$ref": "#/$defs/position"
+        },
+        "end": {
+          "$ref": "#/$defs/position"
+        }
+      }
+    },
+    "comparison": {
+      "type": "object",
+      "required": [
+        "health_delta",
+        "duplication_percentage_point_delta",
+        "added_diagnostics",
+        "removed_diagnostics",
+        "new_high_severity",
+        "new_cycles"
+      ],
+      "properties": {
+        "health_delta": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -100,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "duplication_percentage_point_delta": {
+          "type": "number"
+        },
+        "added_diagnostics": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "removed_diagnostics": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "new_high_severity": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "new_cycles": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "health": {
+      "type": "object",
+      "required": [
+        "overall",
+        "maintainability",
+        "complexity",
+        "duplication",
+        "modularity",
+        "dependency_health",
+        "dead_code",
+        "reuse"
+      ],
+      "properties": {
+        "overall": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maintainability": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "complexity": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "duplication": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "modularity": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dependency_health": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dead_code": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reuse": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "totals": {
+      "type": "object",
+      "required": [
+        "files",
+        "functions",
+        "lines",
+        "code_lines",
+        "duplicated_lines",
+        "duplication_percent",
+        "complexity_hotspots",
+        "parse_errors",
+        "unused_private_functions",
+        "resolved_calls",
+        "calls_to_shared_functions",
+        "namespaces",
+        "cyclic_namespaces",
+        "fan_out_excess"
+      ],
+      "properties": {
+        "files": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "functions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "code_lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "duplicated_lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "duplication_percent": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "complexity_hotspots": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "parse_errors": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unused_private_functions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "resolved_calls": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "calls_to_shared_functions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "namespaces": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cyclic_namespaces": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fan_out_excess": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "complexity": {
+      "type": "object",
+      "required": [
+        "cyclomatic",
+        "cognitive",
+        "nesting_depth",
+        "length",
+        "parameters",
+        "returns",
+        "branches",
+        "branch_density",
+        "operator_count",
+        "operand_count",
+        "distinct_operators",
+        "distinct_operands",
+        "halstead_volume",
+        "maintainability",
+        "declared_services",
+        "declared_failures",
+        "provide_blocks",
+        "catch_blocks",
+        "explicit_clone_calls"
+      ],
+      "properties": {
+        "cyclomatic": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "cognitive": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "nesting_depth": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "length": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "parameters": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "returns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "branches": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "branch_density": {
+          "type": "number"
+        },
+        "operator_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "operand_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "distinct_operators": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "distinct_operands": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "halstead_volume": {
+          "type": "number"
+        },
+        "maintainability": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "declared_services": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "declared_failures": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "provide_blocks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "catch_blocks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "explicit_clone_calls": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "function": {
+      "type": "object",
+      "required": [
+        "name",
+        "span",
+        "metrics",
+        "health"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "span": {
+          "$ref": "#/$defs/span"
+        },
+        "metrics": {
+          "$ref": "#/$defs/complexity"
+        },
+        "health": {
+          "$ref": "#/$defs/health"
+        }
+      }
+    },
+    "module": {
+      "type": "object",
+      "required": [
+        "name",
+        "totals",
+        "health"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "totals": {
+          "$ref": "#/$defs/totals"
+        },
+        "health": {
+          "$ref": "#/$defs/health"
+        }
+      }
+    },
+    "file": {
+      "type": "object",
+      "required": [
+        "path",
+        "module",
+        "totals",
+        "health",
+        "functions"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "module": {
+          "type": "string"
+        },
+        "totals": {
+          "$ref": "#/$defs/totals"
+        },
+        "health": {
+          "$ref": "#/$defs/health"
+        },
+        "functions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/function"
+          }
+        }
+      }
+    },
+    "occurrence": {
+      "type": "object",
+      "required": [
+        "path",
+        "span",
+        "exact_to_first"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "span": {
+          "$ref": "#/$defs/span"
+        },
+        "exact_to_first": {
+          "type": "boolean"
+        }
+      }
+    },
+    "family": {
+      "type": "object",
+      "required": [
+        "kind",
+        "token_count",
+        "occurrence_count",
+        "estimated_removable_lines",
+        "occurrences"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "exact",
+            "normalized"
+          ]
+        },
+        "token_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "occurrence_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "estimated_removable_lines": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "occurrences": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/occurrence"
+          }
+        }
+      }
+    },
+    "similarity": {
+      "type": "object",
+      "required": [
+        "tokens",
+        "functions"
+      ],
+      "properties": {
+        "tokens": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "functions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/occurrence"
+          }
+        }
+      }
+    },
+    "diagnostic": {
+      "type": "object",
+      "required": [
+        "id",
+        "rule_id",
+        "priority",
+        "severity",
+        "confidence",
+        "path",
+        "span",
+        "explanation",
+        "remediation",
+        "evidence",
+        "estimated_impact"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "rule_id": {
+          "type": "string"
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "severity": {
+          "enum": [
+            "info",
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "confidence": {
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "span": {
+          "$ref": "#/$defs/span"
+        },
+        "explanation": {
+          "type": "string"
+        },
+        "remediation": {
+          "type": "string"
+        },
+        "evidence": {
+          "type": "string"
+        },
+        "estimated_impact": {
+          "type": "string"
+        }
+      }
+    },
+    "symbol": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "module",
+        "path",
+        "span",
+        "private",
+        "references",
+        "calls",
+        "callers",
+        "cross_module_calls"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "module": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "span": {
+          "$ref": "#/$defs/span"
+        },
+        "private": {
+          "type": "boolean"
+        },
+        "references": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "calls": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "callers": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cross_module_calls": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "call": {
+      "type": "object",
+      "required": [
+        "caller",
+        "callee",
+        "count"
+      ],
+      "properties": {
+        "caller": {
+          "type": "string"
+        },
+        "callee": {
+          "type": "string"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "dependency": {
+      "type": "object",
+      "required": [
+        "source",
+        "target",
+        "path",
+        "span",
+        "references",
+        "calls"
+      ],
+      "properties": {
+        "source": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "span": {
+          "$ref": "#/$defs/span"
+        },
+        "references": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "calls": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "graph": {
+      "type": "object",
+      "required": [
+        "modules",
+        "dependencies",
+        "calls"
+      ],
+      "properties": {
+        "modules": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dependencies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/dependency"
+          }
+        },
+        "calls": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/call"
+          }
+        }
+      }
+    },
+    "architecture_module": {
+      "type": "object",
+      "required": [
+        "name",
+        "fan_in",
+        "fan_out",
+        "instability"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "fan_in": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fan_out": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "instability": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "cycle": {
+      "type": "object",
+      "required": [
+        "modules",
+        "witness"
+      ],
+      "properties": {
+        "modules": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "witness": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "architecture": {
+      "type": "object",
+      "required": [
+        "modules",
+        "cycles"
+      ],
+      "properties": {
+        "modules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/architecture_module"
+          }
+        },
+        "cycles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/cycle"
+          }
+        }
+      }
+    }
+  }
+}

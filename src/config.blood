@@ -1,0 +1,63 @@
+namespace centrifuge.config
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Boundary {
+    pub from_namespace: str,
+    pub to_namespace: str,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Settings {
+    pub forbid_dependencies: Vec<Boundary> = [],
+    pub max_fan_out: u64 = 10,
+    pub max_function_complexity: Option<u64> = .None,
+    pub max_duplication_percent: Option<f64> = .None,
+    pub min_health: Option<u64> = .None,
+    pub no_cycles: bool = false,
+    pub no_new_cycles: bool = false,
+    pub no_new_high_severity: bool = false,
+    pub no_health_regression: bool = false,
+}
+
+pub struct Error { pub message: str }
+
+pub fn decode(text: str) -> Settings fails { Error } {
+    let settings = try { std.json.decode<Settings>(text)? } catch {
+        std.json.Bad { .. } => fail Error { message: "Invalid configuration JSON or unknown field" }
+    }
+    if settings.min_health is .Some(value) && value > 100 {
+        fail Error { message: "min_health must be from 0 through 100" }
+    }
+    if settings.max_duplication_percent is .Some(value) && (value < 0.0 || value > 100.0) {
+        fail Error { message: "max_duplication_percent must be from 0 through 100" }
+    }
+    if settings.max_fan_out == 0 { fail Error { message: "max_fan_out must be positive" } }
+    for boundary in settings.forbid_dependencies {
+        if boundary.from_namespace == "" || boundary.to_namespace == "" {
+            fail Error { message: "Dependency rules require both namespace names" }
+        }
+    }
+    settings
+}
+
+pub fn read(path: str) -> Settings needs { std.sys.Fs } fails { Error } {
+    if path == "" { return Settings {} }
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => fail Error { message: "Cannot read configuration $path" }
+        std.Malformed { .. } => fail Error { message: "Invalid UTF-8 in configuration $path" }
+    }
+    decode(text)?
+}
+
+pub fn initialize(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .CreateNew)?
+    let template = "${std.json.encode_pretty(Settings {})}\n"
+    try { std.sys.Fs.write_all(fd, template)? } catch { error => {
+        std.sys.Fs.close_quiet(move fd)
+        let _ = try std.sys.Fs.remove(path)
+        fail error
+    } }
+    std.sys.Fs.close(move fd)?
+}

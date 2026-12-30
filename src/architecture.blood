@@ -1,0 +1,144 @@
+namespace centrifuge.architecture
+
+@derive(std.Json)
+pub struct Module {
+    pub name: str,
+    pub fan_in: u64,
+    pub fan_out: u64,
+    pub instability: Option<f64>,
+}
+
+@derive(std.Json)
+pub struct Cycle {
+    pub modules: Vec<str>,
+    pub witness: Vec<str>,
+}
+
+@derive(std.Json)
+pub struct Report {
+    pub modules: Vec<Module>,
+    pub cycles: Vec<Cycle>,
+}
+
+priv struct Frame { node: u64, next: u64 = 0 }
+
+priv fn finish_order(next: Vec<Vec<u64>>) -> Vec<u64> {
+    let visited: Set<u64> = []
+    let finished: Vec<u64> = []
+    let stack: Vec<Frame> = []
+    for root in 0..next.len() {
+        if visited.contains(root) { continue }
+        visited.insert(root)
+        stack.push(Frame { node: root })
+        while stack.len() > 0 {
+            let top = stack.len() - 1
+            let node = stack[top].node
+            let offset = stack[top].next
+            if offset == next[node].len() {
+                let _ = stack.pop() ?? Frame { node }
+                finished.push(node)
+                continue
+            }
+            stack[top].next += 1
+            let child = next[node][offset]
+            if !visited.contains(child) {
+                visited.insert(child)
+                stack.push(Frame { node: child })
+            }
+        }
+    }
+    finished.reverse()
+    finished
+}
+
+priv fn components(next: Vec<Vec<u64>>, previous: Vec<Vec<u64>>) -> Vec<Vec<u64>> {
+    let groups: Vec<Vec<u64>> = []
+    let visited: Set<u64> = []
+    let work: Vec<u64> = []
+    for root in finish_order(next) {
+        if visited.contains(root) { continue }
+        let group: Vec<u64> = []
+        visited.insert(root)
+        work.push(root)
+        while work.len() > 0 {
+            let node = work.pop() ?? root
+            group.push(node)
+            for parent in previous[node] {
+                if !visited.contains(parent) {
+                    visited.insert(parent)
+                    work.push(parent)
+                }
+            }
+        }
+        if group.len() > 1 {
+            group.sort()
+            groups.push(group)
+        }
+    }
+    groups
+}
+
+priv fn cycle_path(group: Vec<u64>, next: Vec<Vec<u64>>, names: Vec<str>) -> Vec<str> {
+    let members: Set<u64> = []
+    let positions: Map<u64, u64> = []
+    let path: Vec<u64> = []
+    let witness: Vec<str> = []
+    for node in group { members.insert(node) }
+    let node = group[0]
+    while !positions.contains(node) {
+        positions.insert(node, path.len())
+        path.push(node)
+        let selected = node
+        for neighbor in next[node] {
+            if members.contains(neighbor) { selected = neighbor; break }
+        }
+        node = selected
+    }
+    let start = positions.get_cloned(node) ?? 0
+    for i in start..path.len() { witness.push(names[path[i]].clone()) }
+    witness.push(names[node].clone())
+    witness
+}
+
+pub fn analyze(graph: centrifuge.symbols.Graph) -> Report {
+    let index: Map<str, u64> = []
+    let next: Vec<Vec<u64>> = []
+    let previous: Vec<Vec<u64>> = []
+    let modules: Vec<Module> = []
+    let cycles: Vec<Cycle> = []
+    for i in 0..graph.modules.len() {
+        index.insert(graph.modules[i].clone(), i)
+        next.push([])
+        previous.push([])
+    }
+    for edge in graph.dependencies {
+        let .Some(from_id) = index.get_cloned(edge.source) else { continue }
+        let .Some(to_id) = index.get_cloned(edge.target) else { continue }
+        next[from_id].push(to_id)
+        previous[to_id].push(from_id)
+    }
+    for i in 0..graph.modules.len() {
+        next[i].sort()
+        let fan_in = previous[i].len()
+        let fan_out = next[i].len()
+        modules.push(Module {
+            name: graph.modules[i].clone(), fan_in, fan_out,
+            instability: if fan_in + fan_out == 0 { .None } else { .Some(fan_out.to_f64() / (fan_in + fan_out).to_f64()) },
+        })
+    }
+    for group in components(next, previous) {
+        let names: Vec<str> = []
+        for node in group { names.push(graph.modules[node].clone()) }
+        cycles.push(Cycle { modules: names, witness: cycle_path(group, next, graph.modules) })
+    }
+    Report { modules, cycles }
+}
+
+pub fn display_path(path: Vec<str>) -> str {
+    let text: str = ""
+    for label in path {
+        if text.len > 0 { text.push(" -> ") }
+        text.push(label)
+    }
+    text
+}

@@ -1,0 +1,191 @@
+namespace centrifuge.metrics
+
+@derive(std.Json)
+pub struct Complexity {
+    pub cyclomatic: u64,
+    pub cognitive: u64,
+    pub nesting_depth: u64,
+    pub length: u64,
+    pub parameters: u64,
+    pub returns: u64,
+    pub branches: u64,
+    pub branch_density: f64,
+    pub operator_count: u64,
+    pub operand_count: u64,
+    pub distinct_operators: u64,
+    pub distinct_operands: u64,
+    pub halstead_volume: f64,
+    pub maintainability: f64,
+    pub declared_services: u64,
+    pub declared_failures: u64,
+    pub provide_blocks: u64,
+    pub catch_blocks: u64,
+    pub explicit_clone_calls: u64,
+}
+
+priv fn branch(text: str) -> bool {
+    text == "if" || text == "while" || text == "for" || text == "&&" ||
+        text == "||" || text == "??" || text == "catch" || text == "?"
+}
+
+priv fn ignored(text: str) -> bool {
+    text == "{" || text == "}" || text == "(" || text == ")" ||
+        text == "[" || text == "]" || text == "," || text == ";" || text == ":"
+}
+
+priv struct Flow {
+    branches: u64 = 0,
+    cognitive: u64 = 0,
+    provide_blocks: u64 = 0,
+    catch_blocks: u64 = 0,
+    explicit_clone_calls: u64 = 0,
+}
+
+@derive(Copy)
+priv struct Block { decision: bool, match_body: bool, arms: u64 = 0 }
+
+priv fn control(text: str) -> bool {
+    text == "if" || text == "while" || text == "for" || text == "loop" || text == "match" || text == "catch"
+}
+
+priv fn flow(file: centrifuge.frontend.File, fun: centrifuge.frontend.Function) -> Flow {
+    let result = Flow {}
+    let depth: u64 = 0
+    let pending = false
+    let match_pending = false
+    let blocks: Vec<Block> = []
+    let boolean: str = ""
+    for i in (fun.opening + 1)..fun.end {
+        let text = file.tokens[i].text
+        if branch(text) { result.branches += 1 }
+        if control(text) {
+            let else_if = text == "if" && file.tokens[i - 1].text == "else"
+            result.cognitive += if else_if { 1 } else { 1 + depth }
+            pending = true
+            match_pending = text == "match"
+        } else if text == "else" && file.tokens[i + 1].text != "if" {
+            result.cognitive += 1
+            pending = true
+        } else if (text == "&&" || text == "||") && boolean != text {
+            boolean = text.clone()
+            result.cognitive += 1
+        } else if text == ";" || text == "{" || text == "}" {
+            boolean = ""
+        }
+        if text == "{" {
+            if pending { depth += 1 }
+            blocks.push(Block { decision: pending, match_body: match_pending })
+            pending = false
+            match_pending = false
+        } else if text == "}" {
+            let closed = blocks.pop() ?? Block { decision: false, match_body: false }
+            if closed.decision { depth -= 1 }
+        } else if text == "=>" && blocks.len() > 0 {
+            let slot = blocks.len() - 1
+            if blocks[slot].match_body {
+                if blocks[slot].arms > 0 { result.branches += 1 }
+                blocks[slot].arms += 1
+            }
+        }
+        if text == "provide" { result.provide_blocks += 1 }
+        if text == "catch" { result.catch_blocks += 1 }
+        if text == "clone" && file.tokens[i - 1].text == "." && file.tokens[i + 1].text == "(" {
+            result.explicit_clone_calls += 1
+        }
+    }
+    result
+}
+
+priv fn row_count(file: centrifuge.frontend.File, start: u64, end: u64) -> u64 {
+    let count: u64 = 0
+    let generic_depth: u64 = 0
+    let has_entry = false
+    let i = start
+    while i < end {
+        let text = file.tokens[i].text
+        if text == "," && generic_depth == 0 {
+            if has_entry { count += 1 }
+            has_entry = false
+        } else {
+            has_entry = true
+            if text == "<" { generic_depth += 1 }
+            else if text == ">" && generic_depth > 0 { generic_depth -= 1 }
+            else if text == ">>" && generic_depth >= 2 { generic_depth -= 2 }
+            if (text == "{" || text == "(" || text == "[") && file.mates[i] < end { i = file.mates[i] }
+        }
+        i += 1
+    }
+    count + (if has_entry { 1 } else { 0 })
+}
+
+priv fn effect_rows(file: centrifuge.frontend.File, fun: centrifuge.frontend.Function) -> (u64, u64) {
+    let services: u64 = 0
+    let failures: u64 = 0
+    let i = fun.first + 1
+    while i + 1 < fun.opening {
+        let text = file.tokens[i].text
+        if (text == "needs" || text == "fails") && file.tokens[i + 1].text == "{" && file.mates[i + 1] < fun.opening {
+            let end = file.mates[i + 1]
+            let count = row_count(file, i + 2, end)
+            if text == "needs" { services += count } else { failures += count }
+            i = end
+        }
+        i += 1
+    }
+    (services, failures)
+}
+
+pub fn calculate(file: centrifuge.frontend.File, fun: centrifuge.frontend.Function) -> Complexity {
+    let behavior = flow(file, fun)
+    let branches = behavior.branches
+    let (declared_services, declared_failures) = effect_rows(file, fun)
+    let nesting_depth: u64 = 0
+    let depth: u64 = 0
+    let returns: u64 = 0
+    let operator_count: u64 = 0
+    let operand_count: u64 = 0
+    let operators: Set<str> = []
+    let operands: Set<str> = []
+    for i in (fun.opening + 1)..fun.end {
+        let token = file.tokens[i]
+        let text = token.text
+        if text == "return" { returns += 1 }
+        if text == "{" {
+            depth += 1
+            if depth > nesting_depth { nesting_depth = depth }
+        } else if text == "}" && depth > 0 {
+            depth -= 1
+        }
+        if ignored(text) { continue }
+        if token.kind is .Keyword || token.kind is .Punctuation {
+            operator_count += 1
+            if !operators.contains(text) { operators.insert(text.clone()) }
+        } else {
+            operand_count += 1
+            if !operands.contains(text) { operands.insert(text.clone()) }
+        }
+    }
+    let length = file.tokens[fun.end].span.end.line - file.tokens[fun.first].span.start.line + 1
+    let vocabulary = (operators.len() + operands.len()).to_f64()
+    let volume = if vocabulary > 1.0 { (operator_count + operand_count).to_f64() * vocabulary.log2() } else { 0.0 }
+    let cyclomatic = branches + 1
+    let raw = 171.0 - 5.2 * (if volume > 1.0 { volume.ln() } else { 0.0 }) -
+        0.23 * cyclomatic.to_f64() - 16.2 * length.to_f64().ln()
+    Complexity {
+        cyclomatic, cognitive: behavior.cognitive, nesting_depth, length, parameters: fun.parameters, returns, branches,
+        branch_density: branches.to_f64() / length.to_f64(),
+        operator_count, operand_count, distinct_operators: operators.len(), distinct_operands: operands.len(),
+        halstead_volume: volume, declared_services, declared_failures,
+        provide_blocks: behavior.provide_blocks, catch_blocks: behavior.catch_blocks,
+        explicit_clone_calls: behavior.explicit_clone_calls,
+        maintainability: if raw < 0.0 { 0.0 } else { raw * (100.0 / 171.0) },
+    }
+}
+
+pub fn complexity_score(excess: u64, functions: u64) -> u64 {
+    if functions == 0 { return 100 }
+    let penalty = 5 * excess / functions
+    if penalty >= 100 { 0 } else { 100 - penalty }
+}
+
+pub fn excess(cyclomatic: u64) -> u64 { if cyclomatic > 5 { cyclomatic - 5 } else { 0 } }

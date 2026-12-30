@@ -1,0 +1,486 @@
+namespace centrifuge.analysis
+
+@derive(std.Json)
+pub struct Diagnostic {
+    pub id: str,
+    pub rule_id: str,
+    pub severity: str,
+    pub priority: u64 = 0,
+    pub confidence: str,
+    pub path: str,
+    pub span: centrifuge.frontend.Span,
+    pub explanation: str,
+    pub remediation: str,
+    pub evidence: str,
+    pub estimated_impact: str,
+}
+
+@derive(std.Json)
+pub struct Health {
+    pub overall: Option<u64>,
+    pub maintainability: Option<u64>,
+    pub complexity: Option<u64>,
+    pub duplication: Option<u64>,
+    pub modularity: Option<u64> = .None,
+    pub dependency_health: Option<u64> = .None,
+    pub dead_code: Option<u64> = .None,
+    pub reuse: Option<u64> = .None,
+}
+
+@derive(std.Json)
+pub struct FunctionReport {
+    pub name: str,
+    pub span: centrifuge.frontend.Span,
+    pub metrics: centrifuge.metrics.Complexity,
+    pub health: Health,
+}
+
+@derive(std.Json)
+pub struct Totals {
+    pub files: u64 = 0,
+    pub functions: u64 = 0,
+    pub lines: u64 = 0,
+    pub code_lines: u64 = 0,
+    pub duplicated_lines: u64 = 0,
+    pub duplication_percent: f64 = 0.0,
+    pub complexity_hotspots: u64 = 0,
+    pub parse_errors: u64 = 0,
+    pub unused_private_functions: u64 = 0,
+    pub resolved_calls: u64 = 0,
+    pub calls_to_shared_functions: u64 = 0,
+    pub namespaces: u64 = 0,
+    pub cyclic_namespaces: u64 = 0,
+    pub fan_out_excess: u64 = 0,
+}
+
+@derive(std.Json)
+pub struct FileReport {
+    pub path: str,
+    pub module: str,
+    pub totals: Totals,
+    pub health: Health,
+    pub functions: Vec<FunctionReport>,
+}
+
+@derive(std.Json)
+pub struct ModuleReport {
+    pub name: str,
+    pub totals: Totals,
+    pub health: Health,
+}
+
+@derive(std.Json)
+pub struct Report {
+    pub schema_version: u64,
+    pub scope: str,
+    pub min_tokens: u64,
+    pub comparison: Option<centrifuge.baseline.Comparison> = .None,
+    pub health: Health,
+    pub totals: Totals,
+    pub modules: Vec<ModuleReport>,
+    pub files: Vec<FileReport>,
+    pub clone_families: Vec<centrifuge.duplication.Family>,
+    pub structural_similarities: Vec<centrifuge.duplication.Similarity>,
+    pub diagnostics: Vec<Diagnostic>,
+    pub symbols: Vec<centrifuge.symbols.Symbol>,
+    pub graph: centrifuge.symbols.Graph,
+    pub architecture: centrifuge.architecture.Report,
+    pub unused_private_functions: u64,
+    pub single_use_private_functions: u64,
+}
+
+priv struct Aggregate {
+    totals: Totals = Totals {},
+    maintainability_sum: f64 = 0.0,
+    cyclomatic_excess: u64 = 0,
+    dead_applicable: bool = false,
+}
+
+priv fn add(mut a: Aggregate, b: Aggregate) {
+    a.totals.files += b.totals.files
+    a.totals.functions += b.totals.functions
+    a.totals.lines += b.totals.lines
+    a.totals.code_lines += b.totals.code_lines
+    a.totals.duplicated_lines += b.totals.duplicated_lines
+    a.totals.complexity_hotspots += b.totals.complexity_hotspots
+    a.totals.parse_errors += b.totals.parse_errors
+    a.totals.unused_private_functions += b.totals.unused_private_functions
+    a.totals.resolved_calls += b.totals.resolved_calls
+    a.totals.calls_to_shared_functions += b.totals.calls_to_shared_functions
+    a.totals.namespaces += b.totals.namespaces
+    a.totals.cyclic_namespaces += b.totals.cyclic_namespaces
+    a.totals.fan_out_excess += b.totals.fan_out_excess
+    a.dead_applicable = a.dead_applicable || b.dead_applicable
+    a.maintainability_sum += b.maintainability_sum
+    a.cyclomatic_excess += b.cyclomatic_excess
+}
+
+priv fn percent(duplicated: u64, lines: u64) -> f64 {
+    if lines == 0 { return 0.0 }
+    100.0 * duplicated.to_f64() / lines.to_f64()
+}
+
+priv fn health(a: Aggregate) -> Health {
+    if a.totals.parse_errors > 0 || a.totals.functions == 0 {
+        return Health { overall: .None, maintainability: .None, complexity: .None, duplication: .None }
+    }
+    let maintainability = (a.maintainability_sum / a.totals.functions.to_f64()).round().to_u64()
+    let complexity = centrifuge.metrics.complexity_score(a.cyclomatic_excess, a.totals.functions)
+    let ratio = percent(a.totals.duplicated_lines, a.totals.code_lines)
+    let duplication = (100.0 - ratio).round().to_u64()
+    let sum = maintainability + complexity + duplication
+    let dimensions: u64 = 3
+    let modularity: Option<u64> = .None
+    let dependency_health: Option<u64> = .None
+    let dead_code: Option<u64> = .None
+    let reuse: Option<u64> = .None
+    if a.totals.namespaces > 0 {
+        let modularity_score = centrifuge.metrics.complexity_score(a.totals.fan_out_excess, a.totals.namespaces)
+        let dependency_score = (100.0 - percent(a.totals.cyclic_namespaces, a.totals.namespaces)).round().to_u64()
+        modularity = .Some(modularity_score)
+        dependency_health = .Some(dependency_score)
+        sum += modularity_score + dependency_score
+        dimensions += 2
+    }
+    if a.dead_applicable {
+        let dead_score = (100.0 - percent(a.totals.unused_private_functions, a.totals.functions)).round().to_u64()
+        dead_code = .Some(dead_score)
+        sum += dead_score
+        dimensions += 1
+    }
+    if a.totals.resolved_calls > 0 {
+        reuse = .Some(percent(a.totals.calls_to_shared_functions, a.totals.resolved_calls).round().to_u64())
+    }
+    Health {
+        overall: .Some((sum + dimensions / 2) / dimensions),
+        maintainability: .Some(maintainability), complexity: .Some(complexity), duplication: .Some(duplication),
+        modularity, dependency_health, dead_code, reuse,
+    }
+}
+
+priv fn severity_rank(severity: str) -> u64 {
+    match severity { "high" => 3, "medium" => 2, "low" => 1, _ => 0 }
+}
+
+pub fn valid_severity(severity: str) -> bool { severity == "info" || severity_rank(severity) > 0 }
+
+priv fn diagnostic_order(a: Diagnostic, b: Diagnostic) -> std.Ordering {
+    let left = severity_rank(a.severity)
+    let right = severity_rank(b.severity)
+    if left > right { return .Less }
+    if left < right { return .Greater }
+    if a.priority > b.priority { return .Less }
+    if a.priority < b.priority { return .Greater }
+    .Equal
+}
+
+priv fn push(mut out: Vec<Diagnostic>, move diagnostic: Diagnostic, minimum: str) {
+    if severity_rank(diagnostic.severity) >= severity_rank(minimum) { out.push(diagnostic) }
+}
+
+priv fn function_identity(file: centrifuge.frontend.File, fun: centrifuge.frontend.Function) -> str {
+    let signature: str = ""
+    for i in fun.first..fun.opening {
+        signature.push(file.tokens[i].text)
+        signature.push("\u{0}")
+    }
+    "${file.path}:${fun.name}:${std.hash.xxh64(signature, 0)}"
+}
+
+priv fn diagnose_function(file: centrifuge.frontend.File, fun: centrifuge.frontend.Function,
+    m: centrifuge.metrics.Complexity, minimum: str, mut diagnostics: Vec<Diagnostic>) {
+    if m.declared_services >= 5 || m.provide_blocks + m.catch_blocks >= 5 {
+        let impact = centrifuge.frontend.range(file, fun.first, fun.end)
+        push(mut diagnostics, Diagnostic {
+            id: "CF501:${function_identity(file, fun)}", priority: m.declared_services + m.provide_blocks + m.catch_blocks, rule_id: "CF501",
+            severity: "info", confidence: "medium", path: file.path.clone(), span: impact,
+            explanation: "${fun.name} declares ${m.declared_services} services and has ${m.provide_blocks + m.catch_blocks} handler-related forms",
+            remediation: "Check whether the service orchestration and core computation have separate responsibilities.",
+            evidence: "needs=${m.declared_services}; fails=${m.declared_failures}; provide=${m.provide_blocks}; catch=${m.catch_blocks}",
+            estimated_impact: "May simplify service setup and error-path testing",
+        }, minimum)
+    }
+    if m.cyclomatic < 10 { return }
+    let span = centrifuge.frontend.range(file, fun.first, fun.end)
+    push(mut diagnostics, Diagnostic {
+        id: "CF101:${function_identity(file, fun)}", priority: 2 * m.cyclomatic + m.cognitive,
+        rule_id: "CF101", severity: if m.cyclomatic >= 20 { "high" } else { "medium" },
+        confidence: "medium", path: file.path.clone(), span,
+        explanation: "${fun.name} contains ${m.branches} decision tokens",
+        remediation: "Split independent decisions into named helpers or simplify conditions where they overlap.",
+        evidence: "cyclomatic=${m.cyclomatic}; cognitive=${m.cognitive}; decisions=${m.branches}; length=${m.length}",
+        estimated_impact: "Reduces paths readers and tests need to consider",
+    }, minimum)
+}
+
+@derive(Copy)
+priv struct UseTotals { unused: u64 = 0, calls: u64 = 0, shared_calls: u64 = 0 }
+
+priv fn usage(result: centrifuge.symbols.Result) -> Map<str, UseTotals> {
+    let counts: Map<str, UseTotals> = []
+    for symbol in result.symbols {
+        let total = counts.get_cloned(symbol.path) ?? UseTotals {}
+        total.calls += symbol.calls
+        if symbol.callers >= 2 { total.shared_calls += symbol.calls }
+        counts.insert(symbol.path.clone(), total)
+    }
+    for i in result.unused_private {
+        let path = result.symbols[i].path
+        let total = counts.get_cloned(path) ?? UseTotals {}
+        total.unused += 1
+        counts.insert(path.clone(), total)
+    }
+    counts
+}
+
+priv fn file_report(file: centrifuge.frontend.File, duplicate_lines: Set<u64>, use_counts: UseTotals, minimum: str,
+    mut diagnostics: Vec<Diagnostic>, mut aggregate: Aggregate) -> FileReport {
+    let functions: Vec<FunctionReport> = []
+    aggregate.totals = Totals { files: 1, lines: file.lines, code_lines: file.code_lines,
+        duplicated_lines: duplicate_lines.len(), parse_errors: file.problems.len(),
+        unused_private_functions: use_counts.unused, resolved_calls: use_counts.calls,
+        calls_to_shared_functions: use_counts.shared_calls }
+    aggregate.dead_applicable = true
+    for problem in file.problems {
+        push(mut diagnostics, Diagnostic {
+            id: "CF001:${file.path}:${problem.span.start.byte}",
+            rule_id: "CF001", priority: 1000, severity: "high", confidence: "high", path: file.path.clone(),
+            span: centrifuge.frontend.copy_span(problem.span), explanation: problem.message.clone(),
+            remediation: "Check the indicated source span with the Blood compiler.",
+            evidence: "Frontend stopped or recovered at this token",
+            estimated_impact: "Restores analysis coverage for this file",
+        }, minimum)
+    }
+    if file.problems.len() == 0 {
+        for fun in file.functions {
+            let m = centrifuge.metrics.calculate(file, fun)
+            let span = centrifuge.frontend.range(file, fun.first, fun.end)
+            let (code, dupes) = centrifuge.frontend.count_range_lines(file, fun.first, fun.end, duplicate_lines)
+            let part = Aggregate {
+                totals: Totals { functions: 1, complexity_hotspots: if m.cyclomatic >= 10 { 1 } else { 0 } },
+                maintainability_sum: m.maintainability, cyclomatic_excess: centrifuge.metrics.excess(m.cyclomatic),
+            }
+            diagnose_function(file, fun, m, minimum, mut diagnostics)
+            add(mut aggregate, part)
+            part.totals.code_lines = code
+            part.totals.duplicated_lines = dupes
+            functions.push(FunctionReport { name: fun.name.clone(), span, metrics: m, health: health(part) })
+        }
+    }
+    aggregate.totals.duplication_percent = percent(aggregate.totals.duplicated_lines, aggregate.totals.code_lines)
+    FileReport {
+        path: file.path.clone(), module: file.module.clone(), totals: copy_totals(aggregate.totals),
+        health: health(aggregate), functions,
+    }
+}
+
+priv fn copy_totals(t: Totals) -> Totals {
+    Totals { files: t.files, functions: t.functions, lines: t.lines, code_lines: t.code_lines,
+        duplicated_lines: t.duplicated_lines, duplication_percent: t.duplication_percent,
+        complexity_hotspots: t.complexity_hotspots, parse_errors: t.parse_errors,
+        unused_private_functions: t.unused_private_functions, resolved_calls: t.resolved_calls,
+        calls_to_shared_functions: t.calls_to_shared_functions, namespaces: t.namespaces,
+        cyclic_namespaces: t.cyclic_namespaces, fan_out_excess: t.fan_out_excess }
+}
+
+priv fn diagnose_unused(symbol: centrifuge.symbols.Symbol, minimum: str, mut diagnostics: Vec<Diagnostic>) {
+    push(mut diagnostics, Diagnostic {
+        id: "CF301:${symbol.path}:${symbol.name}", rule_id: "CF301", severity: "low", confidence: "medium",
+        path: symbol.path.clone(), span: centrifuge.frontend.copy_span(symbol.span),
+        explanation: "No source references found for private function ${symbol.name}",
+        remediation: "Verify generated and indirect references before removing the unused declaration.",
+        evidence: "Private free function with no other occurrences of its identifier in the scanned files",
+        estimated_impact: "Removes one declaration from the maintenance surface",
+    }, minimum)
+}
+
+priv fn diagnose_architecture(report: centrifuge.architecture.Report, symbols: Vec<centrifuge.symbols.Symbol>,
+    graph: centrifuge.symbols.Graph, settings: centrifuge.config.Settings, minimum: str, mut diagnostics: Vec<Diagnostic>) {
+    let anchors: Map<str, u64> = []
+    for i in 0..symbols.len() {
+        if !anchors.contains(symbols[i].module) { anchors.insert(symbols[i].module.clone(), i) }
+    }
+    for cycle in report.cycles {
+        let .Some(index) = anchors.get_cloned(cycle.witness[0]) else { continue }
+        let anchor = symbols[index]
+        let path = centrifuge.architecture.display_path(cycle.witness)
+        push(mut diagnostics, Diagnostic {
+            id: "CF401:${cycle.modules[0]}", priority: cycle.modules.len() * 10, rule_id: "CF401", severity: "high", confidence: "medium",
+            path: anchor.path.clone(), span: centrifuge.frontend.copy_span(anchor.span),
+            explanation: "Circular dependency between ${cycle.modules.len()} namespaces",
+            remediation: "Move shared contracts to a lower-level namespace or invert one dependency in the cycle.",
+            evidence: path, estimated_impact: "Allows the affected namespaces to be changed and tested independently",
+        }, minimum)
+    }
+    for module in report.modules {
+        if module.fan_out <= settings.max_fan_out { continue }
+        let .Some(index) = anchors.get_cloned(module.name) else { continue }
+        let anchor = symbols[index]
+        push(mut diagnostics, Diagnostic {
+            id: "CF402:${module.name}", priority: module.fan_out, rule_id: "CF402", severity: "medium", confidence: "medium",
+            path: anchor.path.clone(), span: centrifuge.frontend.copy_span(anchor.span),
+            explanation: "${module.name} directly references ${module.fan_out} namespaces",
+            remediation: "Review whether unrelated responsibilities can move to separate namespaces.",
+            evidence: "fan_out=${module.fan_out}; fan_in=${module.fan_in}",
+            estimated_impact: "Reduces dependencies that can force coordinated changes",
+        }, minimum)
+    }
+    let instability: Map<str, f64> = []
+    let degree: Map<str, u64> = []
+    let sizes: Map<str, u64> = []
+    for symbol in symbols {
+        sizes.insert(symbol.module.clone(), (sizes.get_cloned(symbol.module) ?? 0) + 1)
+    }
+    for module in report.modules {
+        if module.instability is .Some(value) { instability.insert(module.name.clone(), value) }
+        degree.insert(module.name.clone(), module.fan_in)
+        let size = sizes.get_cloned(module.name) ?? 0
+        if module.fan_in + module.fan_out < 12 || size < 60 { continue }
+        let .Some(index) = anchors.get_cloned(module.name) else { continue }
+        let anchor = symbols[index]
+        push(mut diagnostics, Diagnostic {
+            id: "CF405:${module.name}", rule_id: "CF405", severity: "medium",
+            priority: module.fan_in + module.fan_out, confidence: "medium",
+            path: anchor.path.clone(), span: centrifuge.frontend.copy_span(anchor.span),
+            explanation: "${module.name} contains $size functions and has ${module.fan_in + module.fan_out} incident namespace edges",
+            remediation: "Group its functions by responsibility and consider moving cohesive groups into separate namespaces.",
+            evidence: "functions=$size; fan_in=${module.fan_in}; fan_out=${module.fan_out}",
+            estimated_impact: "Reduces the number of responsibilities that change together",
+        }, minimum)
+    }
+    for edge in graph.dependencies {
+        let source_instability = instability.get_cloned(edge.source) ?? 0.0
+        let target_instability = instability.get_cloned(edge.target) ?? 0.0
+        if (degree.get_cloned(edge.source) ?? 0) >= 3 && target_instability - source_instability >= 0.35 {
+            push(mut diagnostics, Diagnostic {
+                id: "CF404:${edge.source}:${edge.target}", rule_id: "CF404", severity: "info",
+                priority: edge.references, confidence: "low", path: edge.path.clone(),
+                span: centrifuge.frontend.copy_span(edge.span),
+                explanation: "${edge.source} depends on the more outwardly coupled namespace ${edge.target}",
+                remediation: "Consider depending on a narrower interface if this edge couples stable callers to frequent changes.",
+                evidence: "source_instability=$source_instability; target_instability=$target_instability",
+                estimated_impact: "May reduce the spread of changes through shared namespaces",
+            }, minimum)
+        }
+        for rule in settings.forbid_dependencies {
+            let source = edge.source == rule.from_namespace || std.text.starts_with(edge.source, "${rule.from_namespace}.")
+            let target = edge.target == rule.to_namespace || std.text.starts_with(edge.target, "${rule.to_namespace}.")
+            if !source || !target { continue }
+            push(mut diagnostics, Diagnostic {
+                id: "CF403:${edge.source}:${edge.target}", rule_id: "CF403",
+                severity: "high", priority: edge.references, confidence: "medium", path: edge.path.clone(),
+                span: centrifuge.frontend.copy_span(edge.span),
+                explanation: "${edge.source} references ${edge.target} across a configured boundary",
+                remediation: "Move the reference behind an allowed dependency or update the boundary if it is intentional.",
+                evidence: "${edge.references} resolved references", estimated_impact: "Restores the configured dependency direction",
+            }, minimum)
+            break
+        }
+    }
+}
+
+pub fn run(files: Vec<centrifuge.frontend.File>, scope: str, min_tokens: u64, min_severity: str,
+    settings: centrifuge.config.Settings = .{}) -> Report {
+    let clones = centrifuge.duplication.detect(files, min_tokens)
+    let structural_similarities = centrifuge.duplication.detect_shapes(files, min_tokens)
+    let resolved = centrifuge.symbols.analyze(files)
+    let architecture = centrifuge.architecture.analyze(resolved.graph)
+    let use_counts = usage(resolved)
+    let cyclic: Set<str> = []
+    let degrees: Map<str, u64> = []
+    for cycle in architecture.cycles { for module in cycle.modules { cyclic.insert(module.clone()) } }
+    for module in architecture.modules { degrees.insert(module.name.clone(), module.fan_out) }
+    let diagnostics: Vec<Diagnostic> = []
+    let reports: Vec<FileReport> = []
+    let modules: Vec<ModuleReport> = []
+    let module_names: Vec<str> = []
+    let module_index: Map<str, u64> = []
+    let module_totals: Vec<Aggregate> = []
+    let project = Aggregate {}
+    let all = scope == "check" || scope == "audit" || scope == "health"
+    for i in 0..files.len() {
+        let file = files[i]
+        let aggregate = Aggregate {}
+        let local: Vec<Diagnostic> = []
+        reports.push(file_report(file, clones.file_lines[i], use_counts.get_cloned(file.path) ?? UseTotals {}, min_severity, mut local, mut aggregate))
+        for diagnostic in move local {
+            if all || diagnostic.rule_id == "CF001" || scope == "complexity" { diagnostics.push(diagnostic) }
+        }
+        let name = if file.module == "" { file.path.clone() } else { file.module.clone() }
+        if !module_index.contains(name) {
+            module_index.insert(name.clone(), module_names.len())
+            module_names.push(name.clone())
+            module_totals.push(Aggregate {})
+        }
+        let index = module_index.get_cloned(name) ?? 0
+        add(mut module_totals[index], aggregate)
+        add(mut project, aggregate)
+    }
+    for i in 0..module_names.len() {
+        let a = module_totals[i]
+        let name = module_names[i]
+        let fan_out = degrees.get_cloned(name) ?? 0
+        a.totals.namespaces = 1
+        a.totals.cyclic_namespaces = if cyclic.contains(name) { 1 } else { 0 }
+        a.totals.fan_out_excess = if fan_out > settings.max_fan_out { fan_out - settings.max_fan_out } else { 0 }
+        project.totals.namespaces += 1
+        project.totals.cyclic_namespaces += a.totals.cyclic_namespaces
+        project.totals.fan_out_excess += a.totals.fan_out_excess
+        let totals = copy_totals(a.totals)
+        totals.duplication_percent = percent(totals.duplicated_lines, totals.code_lines)
+        modules.push(ModuleReport { name: module_names[i].clone(), totals, health: health(a) })
+    }
+    if all || scope == "dupes" {
+        for family in clones.families {
+            let first = family.occurrences[0]
+            push(mut diagnostics, Diagnostic {
+                id: "CF201:${first.path}:${first.span.start.byte}:${family.token_count}",
+                rule_id: "CF201", severity: "medium", priority: family.estimated_removable_lines,
+                confidence: if family.kind == "exact" { "high" } else { "medium" },
+                path: first.path.clone(), span: centrifuge.frontend.copy_span(first.span),
+                explanation: "${family.occurrence_count} occurrences of a ${family.token_count}-token sequence",
+                remediation: "Check that the occurrences share a contract before extracting a common function or module.",
+                evidence: "${family.kind} matching; see clone family locations",
+                estimated_impact: "Up to ${family.estimated_removable_lines} code lines across secondary occurrences",
+            }, min_severity)
+        }
+    }
+    if all || scope == "dupes" || scope == "reuse" {
+        for family in structural_similarities {
+            let first = family.functions[0]
+            push(mut diagnostics, Diagnostic {
+                id: "CF202:${first.path}:${first.span.start.byte}:${family.tokens}",
+                rule_id: "CF202", severity: "info", priority: family.tokens, confidence: "low",
+                path: first.path.clone(), span: centrifuge.frontend.copy_span(first.span),
+                explanation: "${family.functions.len()} functions share a token structure with different identifier relationships",
+                remediation: "Compare the callers and contracts before considering a shared implementation.",
+                evidence: "${family.tokens} body tokens with matching statement and operator structure",
+                estimated_impact: "Identifies a possible reuse opportunity for review",
+            }, min_severity)
+        }
+    }
+    if all || scope == "dead-code" {
+        for id in resolved.unused_private { diagnose_unused(resolved.symbols[id], min_severity, mut diagnostics) }
+        for issue in centrifuge.dead_code.find(files) {
+            push(mut diagnostics, Diagnostic {
+                id: "${issue.rule_id}:${issue.path}:${issue.span.start.byte}",
+                rule_id: issue.rule_id.clone(), severity: if issue.rule_id == "CF304" { "medium" } else { "low" },
+                confidence: "medium", path: issue.path.clone(), span: centrifuge.frontend.copy_span(issue.span),
+                explanation: issue.explanation.clone(), remediation: issue.remediation.clone(),
+                evidence: issue.evidence.clone(), estimated_impact: "Removes code with no observed use",
+            }, min_severity)
+        }
+    }
+    if all || scope == "architecture" {
+        diagnose_architecture(architecture, resolved.symbols, resolved.graph, settings, min_severity, mut diagnostics)
+    }
+    diagnostics.sort_by(diagnostic_order)
+    project.totals.duplication_percent = percent(project.totals.duplicated_lines, project.totals.code_lines)
+    Report {
+        schema_version: 1, scope: scope.clone(), min_tokens, health: health(project), totals: project.totals,
+        modules, files: reports, clone_families: clones.families, structural_similarities, diagnostics,
+        symbols: resolved.symbols, graph: resolved.graph, architecture,
+        unused_private_functions: resolved.unused_private.len(),
+        single_use_private_functions: resolved.single_use.len(),
+    }
+}

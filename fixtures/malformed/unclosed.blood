@@ -1,0 +1,6 @@
+namespace sample.invalid
+
+pub fn unclosed(x: u64) -> u64 {
+    if x > 1 {
+        return x
+    }

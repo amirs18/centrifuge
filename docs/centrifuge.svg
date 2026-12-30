@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="centrifuge-title centrifuge-description">
+  <title id="centrifuge-title">Centrifuge</title>
+  <desc id="centrifuge-description">Three crimson rotor blades surround a bright central hub.</desc>
+  <defs>
+    <linearGradient id="centrifuge-blade-color" x1="49" y1="46" x2="92" y2="20" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#e42c4e"/>
+      <stop offset="1" stop-color="#ff7484"/>
+    </linearGradient>
+    <path id="centrifuge-blade" d="M 43 26 Q 41 22 45 20 C 65 11 89 18 102 35 Q 105 39 100 39 C 83 36 70 39 60 49 Q 57 52 54 48 Z"/>
+  </defs>
+  <rect x="2" y="2" width="124" height="124" rx="28" fill="#211019" stroke="#602638" stroke-width="2"/>
+  <g fill="url(#centrifuge-blade-color)">
+    <use href="#centrifuge-blade"/>
+    <use href="#centrifuge-blade" transform="rotate(120 64 64)"/>
+    <use href="#centrifuge-blade" transform="rotate(240 64 64)"/>
+  </g>
+  <circle cx="64" cy="64" r="7" fill="#ffe4e8"/>
+</svg>

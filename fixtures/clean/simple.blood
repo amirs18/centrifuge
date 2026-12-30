@@ -1,0 +1,3 @@
+namespace sample.simple
+
+pub fn identity(x: u64) -> u64 { x }

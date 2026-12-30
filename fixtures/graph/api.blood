@@ -1,0 +1,5 @@
+namespace example.api
+
+pub fn start(value: u64) -> u64 {
+    example.core.calculate(value) + example.core.calculate(value)
+}

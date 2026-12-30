@@ -1,0 +1,68 @@
+namespace centrifuge.workspace
+
+pub struct Error { pub message: str }
+
+priv struct Entry { path: str, relative: str }
+
+priv fn source_name(path: str) -> bool {
+    std.text.ends_with(path, ".blood") && path != "package.blood" && path != "workspace.blood"
+}
+
+priv fn excluded(relative: str, name: str, exclusions: Vec<str>) -> bool {
+    for exclude in exclusions {
+        if name == exclude || relative == exclude || std.text.starts_with(relative, "$exclude/") {
+            return true
+        }
+    }
+    false
+}
+
+priv fn join(parent: str, leaf: str) -> str {
+    if parent == "" || parent == "." { leaf.clone() }
+    else if std.text.ends_with(parent, "/") { "$parent$leaf" }
+    else { "$parent/$leaf" }
+}
+
+priv fn list(path: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } fails { Error } {
+    try { std.sys.Fs.list(path)? } catch {
+        std.sys.IoError { .. } => fail Error { message: "Cannot list directory $path" }
+    }
+}
+
+pub fn discover(path: str, exclusions: Vec<str>) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+    let info = try { std.sys.Fs.lstat(path)? } catch {
+        std.sys.IoError { .. } => fail Error { message: "Cannot access $path" }
+    }
+    let result: Vec<str> = []
+    if info.kind is .File {
+        let leaf = (std.path.file_name(path) ?? path.clone())
+        if !source_name(leaf) { fail Error { message: "Expected a Blood source file: $path" } }
+        if !excluded(leaf, leaf, exclusions) { result.push(path.clone()) }
+        return result
+    }
+    if !(info.kind is .Dir) { fail Error { message: "Expected a directory or a regular Blood source file: $path" } }
+    let pending: Vec<Entry> = [Entry { path: path.clone(), relative: "" }]
+    while pending.len() > 0 {
+        let dir = pending.pop() ?? fail Error { message: "Directory stack unexpectedly empty" }
+        for child in list(dir.path)? {
+            let name = child.name
+            if child.hidden || std.text.starts_with(name, ".") || name == "build" || name == "fixtures" { continue }
+            let relative = join(dir.relative, name)
+            if excluded(relative, name, exclusions) { continue }
+            if child.kind is .Dir {
+                pending.push(Entry { path: join(dir.path, name), relative })
+            } else if child.kind is .File && source_name(name) {
+                result.push(join(dir.path, name))
+            }
+        }
+    }
+    result.sort()
+    result
+}
+
+pub fn read_source(path: str) -> str needs { std.sys.Fs } fails { Error } {
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => fail Error { message: "Cannot read source file $path" }
+        std.Malformed { .. } => fail Error { message: "Invalid UTF-8 in source file $path" }
+    }
+}

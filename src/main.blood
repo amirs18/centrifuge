@@ -1,0 +1,160 @@
+namespace centrifuge
+
+priv struct Batch {
+    files: Vec<centrifuge.frontend.File>,
+    cache: centrifuge.cache.Cache,
+}
+
+priv fn read_batch(paths: Vec<str>, directory: str, first: u64, end: u64) -> Batch needs { std.sys.Fs }
+    fails { centrifuge.workspace.Error } {
+    let cache = centrifuge.cache.Cache { directory: directory.clone() }
+    let files: Vec<centrifuge.frontend.File> = []
+    for i in first..end {
+        let path = paths[i]
+        let source = centrifuge.workspace.read_source(path)?
+        files.push(centrifuge.cache.load(mut cache, path, source))
+    }
+    Batch { files, cache }
+}
+
+priv fn read_files(paths: Vec<str>, directory: str, jobs: u64) -> Batch needs { std.sys.Fs, std.tasks.Tasks }
+    fails { centrifuge.workspace.Error } {
+    let workers = if jobs < paths.len() { jobs } else { paths.len() }
+    if workers < 2 { return read_batch(paths, directory, 0, paths.len())? }
+    let batches = std.tasks.run_workers(workers, |i| -> Result<Batch, centrifuge.workspace.Error> {
+        try { read_batch(paths, directory, paths.len() * i / workers, paths.len() * (i + 1) / workers)? }
+    })
+    let files: Vec<centrifuge.frontend.File> = []
+    let cache = centrifuge.cache.Cache { directory: directory.clone() }
+    for batch in move batches {
+        match move batch {
+            .Ok(ready) => {
+                cache.hits += ready.cache.hits
+                cache.misses += ready.cache.misses
+                cache.write_errors += ready.cache.write_errors
+                for file in move ready.files { files.push(file) }
+            }
+            .Err(error) => fail error,
+        }
+    }
+    Batch { files, cache }
+}
+
+priv fn run(opts: centrifuge.cli.Options) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks }
+    fails { centrifuge.workspace.Error, centrifuge.config.Error, centrifuge.baseline.Error, std.sys.IoError } {
+    if opts.command == "init" {
+        let target = if opts.config != "" { opts.config.clone() } else { std.path.join(opts.path, "centrifuge.json") }
+        centrifuge.config.initialize(target)?
+        std.sys.Stdio.write_out("Created $target\n")?
+        return 0
+    }
+    let config_path = if opts.config != "" {
+        opts.config.clone()
+    } else {
+        let stat = std.sys.Fs.stat(opts.path)?
+        let root = if stat.kind is .Dir { opts.path.clone() } else { std.path.parent(opts.path) ?? "." }
+        let candidate = std.path.join(root, "centrifuge.json")
+        if std.sys.Fs.exists(candidate)? { candidate } else { "" }
+    }
+    let settings = centrifuge.config.read(config_path)?
+    if opts.baseline == "" && (settings.no_new_cycles || settings.no_new_high_severity || settings.no_health_regression) {
+        fail centrifuge.baseline.Error { message: "Configured baseline gates require --baseline" }
+    }
+    let baseline: Option<centrifuge.baseline.Snapshot> = if opts.baseline == "" {
+        .None
+    } else {
+        .Some(centrifuge.baseline.read(opts.baseline, opts.min_tokens)?)
+    }
+    let paths = centrifuge.workspace.discover(opts.path, opts.exclusions)?
+    if paths.len() == 0 {
+        fail centrifuge.workspace.Error { message: "No Blood source files found under ${opts.path}" }
+    }
+    if opts.verbose { std.sys.Stdio.eprintln("Analyzing ${paths.len()} Blood source files under ${opts.path}") }
+    let prepared = centrifuge.cache.prepare(opts.cache)?
+    let batch = read_files(paths, prepared.directory, opts.jobs)?
+    let cache = batch.cache
+    if opts.verbose && cache.directory != "" {
+        std.sys.Stdio.eprintln("Frontend cache: ${cache.hits} hits, ${cache.misses} misses, ${cache.write_errors} write errors")
+    }
+    let report = centrifuge.analysis.run(batch.files, opts.command, opts.min_tokens, opts.min_severity, settings)
+    if baseline is .Some(before) && report.totals.parse_errors == 0 {
+        report.comparison = .Some(centrifuge.baseline.compare(before, report.health.overall,
+            report.totals.duplication_percent, report.diagnostics, report.architecture.cycles))
+    }
+    let result = if opts.command == "graph" {
+        centrifuge.reporters.graph(report.graph, opts.format)
+    } else if opts.format == "json" {
+        centrifuge.reporters.json(report)
+    } else if opts.format == "sarif" {
+        centrifuge.sarif.encode(report.diagnostics)
+    } else {
+        centrifuge.reporters.text(report, opts.quiet)
+    }
+    if opts.output == "" { std.sys.Stdio.write_out(result)? }
+    else { std.sys.Fs.write_atomic(opts.output, result)? }
+    if report.totals.parse_errors > 0 { return 2 }
+    let minimum = if opts.fail_under is .Some(value) { Option.Some(value) } else { settings.min_health }
+    if minimum is .Some(score) && !(report.health.overall is .Some(_)) {
+        std.sys.Stdio.eprintln("Health gate requires at least one analyzed function")
+        return 2
+    }
+    if settings.no_health_regression && report.comparison is .Some(comparison) && comparison.health_delta is .None {
+        std.sys.Stdio.eprintln("Regression gate requires health scores for both analyses")
+        return 2
+    }
+    let violations = gate_violations(report, settings, minimum)
+    for message in violations { std.sys.Stdio.eprintln(message) }
+    if violations.len() > 0 { 1 } else { 0 }
+}
+
+priv fn gate_violations(report: centrifuge.analysis.Report, settings: centrifuge.config.Settings,
+    minimum: Option<u64>) -> Vec<str> {
+    let messages: Vec<str> = []
+    if minimum is .Some(score) && report.health.overall is .Some(actual) && actual < score {
+        messages.push("Health gate failed: $actual < $score")
+    }
+    if settings.max_duplication_percent is .Some(max) && report.totals.duplication_percent > max {
+        messages.push("Duplication gate failed: ${report.totals.duplication_percent}% > $max%")
+    }
+    if settings.max_function_complexity is .Some(max) {
+        for file in report.files {
+            for fun in file.functions {
+                if fun.metrics.cyclomatic > max {
+                    messages.push("Complexity gate failed: ${file.path}:${fun.span.start.line} ${fun.name}, ${fun.metrics.cyclomatic} > $max")
+                }
+            }
+        }
+    }
+    if settings.no_cycles && report.architecture.cycles.len() > 0 {
+        messages.push("Cycle gate failed: ${report.architecture.cycles.len()} circular dependencies")
+    }
+    if report.comparison is .Some(difference) {
+        if settings.no_new_cycles && difference.new_cycles.len() > 0 {
+            messages.push("Baseline gate failed: ${difference.new_cycles.len()} new circular dependencies")
+        }
+        if settings.no_new_high_severity && difference.new_high_severity.len() > 0 {
+            messages.push("Baseline gate failed: ${difference.new_high_severity.len()} new high-severity findings")
+        }
+        if settings.no_health_regression && difference.health_delta is .Some(delta) && delta < 0 {
+            messages.push("Baseline gate failed: health changed by $delta points")
+        }
+    }
+    messages
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args: Vec<str> = []
+    while std.sys.Env.arg(args.len()) is .Some(arg) { args.push(arg) }
+    try {
+        let opts = centrifuge.cli.parse(args)?
+        if opts.help { std.sys.Stdio.write_out(centrifuge.cli.help())?; return 0 }
+        if opts.version { std.sys.Stdio.write_out("centrifuge 0.1.0\n")?; return 0 }
+        provide { std.tasks.PoolTasks } { run(opts)? }
+    } catch {
+        centrifuge.cli.Error { message } => { std.sys.Stdio.eprintln("centrifuge: $message"); 2 }
+        centrifuge.baseline.Error { message } => { std.sys.Stdio.eprintln("centrifuge: $message"); 2 }
+        centrifuge.config.Error { message } => { std.sys.Stdio.eprintln("centrifuge: $message"); 2 }
+        centrifuge.workspace.Error { message } => { std.sys.Stdio.eprintln("centrifuge: $message"); 2 }
+        std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("centrifuge: I/O failed for $path"); 2 }
+    }
+}

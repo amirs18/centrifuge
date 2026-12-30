@@ -1,0 +1,5 @@
+/.toolchain/
+/.blood/
+/.blood-store/
+/centrifuge
+/build/

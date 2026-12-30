@@ -1,0 +1,475 @@
+namespace centrifuge.frontend
+
+@derive(Copy, std.Json)
+pub enum Kind { Word, Keyword, Number, Boolean, String, ByteString, CString, Character, Punctuation }
+
+@derive(std.Json)
+pub struct Position {
+    pub line: u64,
+    pub column: u64,
+    pub utf16_column: u64,
+    pub byte: u64,
+}
+
+@derive(std.Json)
+pub struct Span {
+    pub start: Position,
+    pub end: Position,
+}
+
+@derive(std.Json)
+pub struct Token {
+    pub text: str,
+    pub kind: Kind,
+    pub span: Span,
+}
+
+@derive(std.Json)
+pub struct Problem {
+    pub span: Span,
+    pub message: str,
+}
+
+@derive(std.Json)
+pub struct Function {
+    pub name: str,
+    pub first: u64,
+    pub opening: u64,
+    pub end: u64,
+    pub parameters: u64,
+}
+
+@derive(std.Json)
+pub struct File {
+    pub path: str,
+    pub module: str,
+    pub tokens: Vec<Token>,
+    pub mates: Vec<u64>,
+    pub functions: Vec<Function>,
+    pub problems: Vec<Problem>,
+    pub lines: u64,
+    pub code_lines: u64,
+}
+
+priv fn digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+priv fn letter(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+}
+
+priv fn word(c: u8) -> bool { letter(c) || digit(c) }
+
+priv fn at(src: [u8], i: u64) -> u8 { if i < src.len() { src[i] } else { 0 } }
+
+priv fn keyword(text: str) -> bool {
+    match text {
+        "namespace" | "priv" | "pub" | "fn" | "struct" | "enum" | "const" | "test" |
+        "requires" | "ensures" | "view" | "mut" | "move" | "let" | "if" | "else" |
+        "match" | "loop" | "for" | "recur" | "continue" | "while" | "return" |
+        "break" | "region" | "self" | "Self" | "assert" | "fail" | "try" | "provide" |
+        "scope" | "fork" | "all" | "race" | "quote" | "race_ok" | "with_timeout" |
+        "dyn" | "buf" | "simd" | "String" | "Substring" | "is" | "as" | "in" |
+        "where" | "from" | "needs" | "fails" | "catch" | "extern" | "service" |
+        "layer" | "bundle" | "default" | "trait" | "impl" | "type" | "linear" |
+        "defer" | "copy" | "errdefer" | "shareable" | "prop" | "_" => true,
+        _ => false,
+    }
+}
+
+priv fn quoted_end(src: [u8], quote: u64, interpolate: bool, depth: u64) -> Option<u64> {
+    if depth > 128 { return .None }
+    let mark = src[quote]
+    if interpolate && triple_quote(src, quote) { return block_end(src, quote, depth) }
+    let i = quote + 1
+    while i < src.len() {
+        let c = src[i]
+        if c == mark { return .Some(i + 1) }
+        if c == '\\' { i += 2; continue }
+        if interpolate && c == '$' && at(src, i + 1) == '$' { i += 2; continue }
+        if interpolate && c == '$' && at(src, i + 1) == '{' {
+            let .Some(end) = interpolation_end(src, i + 2, depth + 1) else { return .None }
+            i = end
+            continue
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn triple_quote(src: [u8], i: u64) -> bool {
+    at(src, i) == '"' && at(src, i + 1) == '"' && at(src, i + 2) == '"'
+}
+
+priv fn block_end(src: [u8], start: u64, depth: u64) -> Option<u64> {
+    let i = start + 3
+    while at(src, i) == ' ' || at(src, i) == '\t' { i += 1 }
+    if at(src, i) != '\r' && at(src, i) != '\n' { return .None }
+    let line_start = false
+    while i < src.len() {
+        let c = src[i]
+        if c == '\r' || c == '\n' {
+            line_start = true
+        } else if !line_start || (c != ' ' && c != '\t') {
+            if triple_quote(src, i) {
+                if line_start { return .Some(i + 3) }
+                return .None
+            }
+            line_start = false
+            if c == '\\' || (c == '$' && at(src, i + 1) == '$') { i += 2; continue }
+            if c == '$' && at(src, i + 1) == '{' {
+                let .Some(end) = interpolation_end(src, i + 2, depth + 1) else { return .None }
+                i = end
+                continue
+            }
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn raw_quote(src: [u8], start: u64) -> u64 {
+    let i = start + 1
+    while at(src, i) == '#' { i += 1 }
+    if at(src, i) == '"' { i } else { 0 }
+}
+
+priv fn raw_end(src: [u8], start: u64, quote: u64) -> Option<u64> {
+    let hashes = quote - start - 1
+    let i = quote + 1
+    while i < src.len() {
+        if src[i] == '"' {
+            let close = i + 1
+            while close - i - 1 < hashes && at(src, close) == '#' { close += 1 }
+            if close - i - 1 == hashes { return .Some(close) }
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn line_end(src: [u8], start: u64) -> u64 {
+    let i = start
+    while i < src.len() && src[i] != '\r' && src[i] != '\n' { i += 1 }
+    i
+}
+
+priv fn interpolation_end(src: [u8], start: u64, depth: u64) -> Option<u64> {
+    let i = start
+    let braces: u64 = 1
+    while i < src.len() {
+        let c = src[i]
+        if c == '}' {
+            braces -= 1
+            if braces == 0 { return .Some(i + 1) }
+        } else if c == '{' {
+            braces += 1
+        } else if c == '/' && at(src, i + 1) == '/' {
+            i = line_end(src, i + 2)
+            continue
+        } else if c == '"' || c == '\'' {
+            let .Some(end) = quoted_end(src, i, c == '"', depth) else { return .None }
+            i = end
+            continue
+        } else if letter(c) {
+            let (end, _) = scan_word(src, i)
+            if end == 0 { return .None }
+            i = end
+            continue
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn scan_word(src: [u8], start: u64) -> (u64, Kind) {
+    let c = src[start]
+    let next = at(src, start + 1)
+    if c == 'r' {
+        let quote = raw_quote(src, start)
+        if quote > 0 { return (raw_end(src, start, quote) ?? 0, .String) }
+    }
+    if (c == 'b' || c == 'c') && next == '"' {
+        return (quoted_end(src, start + 1, false, 0) ?? 0, if c == 'b' { .ByteString } else { .CString })
+    }
+    let i = if c == 'r' && next == '#' && letter(at(src, start + 2)) { start + 2 } else { start }
+    while word(at(src, i)) { i += 1 }
+    (i, .Word)
+}
+
+priv fn number_end(src: [u8], start: u64) -> u64 {
+    let i = start
+    let radix = at(src, start) == '0' && (at(src, start + 1) == 'x' || at(src, start + 1) == 'b' || at(src, start + 1) == 'o')
+    if radix {
+        while word(at(src, i)) { i += 1 }
+        return i
+    }
+    while digit(at(src, i)) || at(src, i) == '_' { i += 1 }
+    if at(src, i) == '.' && digit(at(src, i + 1)) && !(start > 0 && src[start - 1] == '.' && !(start > 1 && src[start - 2] == '.')) {
+        i += 1
+        while digit(at(src, i)) || at(src, i) == '_' { i += 1 }
+    }
+    if at(src, i) == 'e' || at(src, i) == 'E' {
+        i += 1
+        if at(src, i) == '+' || at(src, i) == '-' { i += 1 }
+    }
+    while word(at(src, i)) { i += 1 }
+    i
+}
+
+priv fn mark_end(src: [u8], i: u64) -> u64 {
+    let x = src[i]
+    let y = at(src, i + 1)
+    if x == '.' && y == '.' { return i + (if at(src, i + 2) == '.' { 3 } else { 2 }) }
+    if (y == '=' && (x == '=' || x == '!' || x == '<' || x == '>')) ||
+        (y == '>' && (x == '=' || x == '-')) ||
+        (x == y && (x == '<' || x == '>' || x == '&' || x == '|' || x == '?')) { return i + 2 }
+    if x == '@' && y == '#' {
+        let end = i + 2
+        while digit(at(src, end)) || (at(src, end) >= 'a' && at(src, end) <= 'f') { end += 1 }
+        if end > i + 2 { return end }
+    }
+    i + 1
+}
+
+priv fn advance(src: [u8], end: u64, mut position: Position) {
+    while position.byte < end {
+        let i = position.byte
+        if src[i] == '\r' || (src[i] == '\n' && (i == 0 || src[i - 1] != '\r')) {
+            position.line += 1
+            position.column = 1
+            position.utf16_column = 1
+        } else if src[i] != '\n' {
+            position.column += 1
+            if (src[i] & 192u8) != 128u8 {
+                position.utf16_column += if src[i] >= 240u8 { 2 } else { 1 }
+            }
+        }
+        position.byte += 1
+    }
+}
+
+priv fn pos_copy(p: Position) -> Position { Position { line: p.line, column: p.column, utf16_column: p.utf16_column, byte: p.byte } }
+
+priv fn tokenize(source: str, mut tokens: Vec<Token>, mut problems: Vec<Problem>) -> (u64, u64) {
+    let src: [u8] = source
+    let pos = Position { line: 1, column: 1, utf16_column: 1, byte: 0 }
+    let lines: u64 = 0
+    let last_code_line: u64 = 0
+    if src.len() >= 3 && src[0] == 239 && src[1] == 187 && src[2] == 191 { pos.byte = 3 }
+    if at(src, pos.byte) == '#' && at(src, pos.byte + 1) == '!' {
+        advance(src, line_end(src, pos.byte), mut pos)
+    }
+    while pos.byte < src.len() {
+        let i = pos.byte
+        let c = src[i]
+        if c == ' ' || (c >= 9 && c <= 13) {
+            advance(src, i + 1, mut pos)
+            continue
+        }
+        if c == '/' && at(src, i + 1) == '/' {
+            advance(src, line_end(src, i + 2), mut pos)
+            continue
+        }
+        let start = pos_copy(pos)
+        let (end, kind) = if letter(c) { scan_word(src, i) }
+            else if digit(c) { (number_end(src, i), Kind.Number) }
+            else if c == '"' || c == '\'' {
+                (quoted_end(src, i, c == '"', 0) ?? 0, if c == '"' { Kind.String } else { Kind.Character })
+            } else { (mark_end(src, i), Kind.Punctuation) }
+        if end == 0 {
+            advance(src, src.len(), mut pos)
+            problems.push(Problem { span: Span { start, end: pos_copy(pos) }, message: "Unterminated or excessively nested literal" })
+            break
+        }
+        if c >= 128 || c < 32 || c == '#' || c == '`' || c == '\\' || (c == '/' && at(src, i + 1) == '*') {
+            let hi = i + 1
+            while hi < src.len() && (src[hi] & 192u8) == 128u8 { hi += 1 }
+            advance(src, hi, mut pos)
+            problems.push(Problem { span: Span { start, end: pos_copy(pos) }, message: "Unsupported source token" })
+            continue
+        }
+        advance(src, end, mut pos)
+        let text = source[i..end].clone()
+        let classified = if kind is .Word && (text == "true" || text == "false") { Kind.Boolean }
+            else if kind is .Word && keyword(text) { Kind.Keyword }
+            else { kind }
+        let end_line = if pos.column == 1 { pos.line - 1 } else { pos.line }
+        let first_new_line = if start.line > last_code_line { start.line } else { last_code_line + 1 }
+        if end_line >= first_new_line { lines += end_line - first_new_line + 1 }
+        last_code_line = end_line
+        tokens.push(Token { text, kind: classified, span: Span { start, end: pos_copy(pos) } })
+    }
+    let physical = if src.len() == 0 || at(src, src.len() - 1) == '\r' || at(src, src.len() - 1) == '\n' { pos.line - 1 } else { pos.line }
+    (physical, lines)
+}
+
+priv fn open(text: str) -> bool { text == "(" || text == "[" || text == "{" }
+priv fn close(text: str) -> bool { text == ")" || text == "]" || text == "}" }
+
+priv fn paired(first: str, last: str) -> bool {
+    (first == "(" && last == ")") || (first == "[" && last == "]") || (first == "{" && last == "}")
+}
+
+priv fn token_span(t: Token) -> Span { Span { start: pos_copy(t.span.start), end: pos_copy(t.span.end) } }
+
+priv fn delimiters(tokens: Vec<Token>, mut problems: Vec<Problem>) -> Vec<u64> {
+    let mates: Vec<u64> = []
+    let stack: Vec<u64> = []
+    for i in 0..tokens.len() {
+        mates.push(tokens.len())
+        let text = tokens[i].text
+        if open(text) {
+            stack.push(i)
+        } else if close(text) {
+            let popped: Option<u64> = try { stack.pop()? }
+            if popped is .Some(j) {
+                if paired(tokens[j].text, text) {
+                    mates[j] = i
+                    continue
+                }
+            }
+            problems.push(Problem { span: token_span(tokens[i]), message: "Mismatched closing delimiter" })
+        }
+    }
+    for j in stack {
+        problems.push(Problem { span: token_span(tokens[j]), message: "Unclosed delimiter" })
+    }
+    mates
+}
+
+priv fn angle_depth(text: str, depth: u64) -> u64 {
+    if text == "<" { return depth + 1 }
+    if text == ">" && depth > 0 { return depth - 1 }
+    if text == ">>" && depth > 1 { return depth - 2 }
+    depth
+}
+
+priv fn parameter_count(tokens: Vec<Token>, mates: Vec<u64>, first: u64, end: u64) -> u64 {
+    let count: u64 = 0
+    let depth: u64 = 0
+    let present = false
+    let i = first
+    while i < end {
+        let text = tokens[i].text
+        if text == "," && depth == 0 {
+            if present { count += 1 }
+            present = false
+        } else {
+            present = true
+            depth = angle_depth(text, depth)
+        }
+        if open(text) && mates[i] < end { i = mates[i] }
+        i += 1
+    }
+    count + (if present { 1 } else { 0 })
+}
+
+priv fn declaration(text: str) -> bool {
+    text == "fn" || text == "struct" || text == "enum" || text == "const" ||
+        text == "test" || text == "service" || text == "layer" || text == "trait" ||
+        text == "type" || text == "namespace" || text == "pub" || text == "priv" || text == "@"
+}
+
+priv fn function_at(tokens: Vec<Token>, mates: Vec<u64>, first: u64) -> Option<Function> {
+    let limit = tokens.len()
+    let args = first + 1
+    if args >= limit || !(tokens[args].kind is .Word) { return .None }
+    let name: str = ""
+    while args < limit {
+        let t = tokens[args]
+        if t.text == "(" { break }
+        if t.text == "<" {
+            let depth: u64 = 1
+            args += 1
+            while args < limit && depth > 0 {
+                depth = angle_depth(tokens[args].text, depth)
+                args += 1
+            }
+            break
+        }
+        if !(t.kind is .Word || t.kind is .Keyword || t.text == ".") { return .None }
+        if args > first + 1 && t.text != "." && tokens[args - 1].text != "." { return .None }
+        name.push(t.text)
+        args += 1
+    }
+    if args >= limit || tokens[args].text != "(" || mates[args] >= limit { return .None }
+    let after_args = mates[args] + 1
+    let i = after_args
+    while i < limit {
+        let text = tokens[i].text
+        if text == "{" {
+            if mates[i] >= limit { return .None }
+            let prev = tokens[i - 1].text
+            if prev == "needs" || prev == "fails" || prev == "from" {
+                i = mates[i] + 1
+                continue
+            }
+            return .Some(Function {
+                name, first, opening: i, end: mates[i],
+                parameters: parameter_count(tokens, mates, args + 1, after_args - 1),
+            })
+        }
+        if text == ";" || text == "=" || text == "}" || declaration(text) { return .None }
+        if open(text) && mates[i] < limit { i = mates[i] }
+        i += 1
+    }
+    .None
+}
+
+pub fn parse(move path: str, source: str) -> File {
+    let tokens: Vec<Token> = []
+    let problems: Vec<Problem> = []
+    let (lines, code_lines) = tokenize(source, mut tokens, mut problems)
+    let mates = delimiters(tokens, mut problems)
+    let functions: Vec<Function> = []
+    let module: str = ""
+    let i: u64 = 0
+    while i < tokens.len() {
+        if tokens[i].text == "namespace" && module.len == 0 {
+            let line = tokens[i].span.start.line
+            let next = i + 1
+            while next < tokens.len() && tokens[next].span.start.line == line &&
+                (tokens[next].kind is .Word || tokens[next].text == ".") {
+                module.push(tokens[next].text)
+                next += 1
+            }
+        }
+        if tokens[i].text == "fn" {
+            if function_at(tokens, mates, i) is .Some(fun) {
+                i = fun.end
+                functions.push(fun)
+            }
+        } else if (tokens[i].text == "(" || tokens[i].text == "[") && mates[i] < tokens.len() {
+            i = mates[i]
+        }
+        i += 1
+    }
+    File { path, module, tokens, mates, functions, problems, lines, code_lines }
+}
+
+pub fn range(file: File, start: u64, end: u64) -> Span {
+    Span { start: pos_copy(file.tokens[start].span.start), end: pos_copy(file.tokens[end].span.end) }
+}
+
+pub fn copy_span(span: Span) -> Span {
+    Span { start: pos_copy(span.start), end: pos_copy(span.end) }
+}
+
+pub fn count_range_lines(file: File, first: u64, end: u64, duplicated: Set<u64>) -> (u64, u64) {
+    let code: u64 = 0
+    let dupes: u64 = 0
+    let last: u64 = 0
+    for i in first..(end + 1) {
+        let span = file.tokens[i].span
+        let hi = if span.end.column == 1 { span.end.line - 1 } else { span.end.line }
+        let lo = if last >= span.start.line { last + 1 } else { span.start.line }
+        if lo <= hi {
+            for line in lo..(hi + 1) {
+                code += 1
+                if duplicated.contains(line) { dupes += 1 }
+            }
+            last = hi
+        }
+    }
+    (code, dupes)
+}

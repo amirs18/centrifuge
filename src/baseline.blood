@@ -1,0 +1,90 @@
+namespace centrifuge.baseline
+
+@derive(std.Json)
+priv struct PreviousHealth { overall: Option<u64> }
+
+@derive(std.Json)
+priv struct PreviousTotals { parse_errors: u64, duplication_percent: f64 }
+
+@derive(std.Json)
+priv struct PreviousFinding { id: str, severity: str }
+
+@derive(std.Json)
+priv struct PreviousArchitecture { cycles: Vec<centrifuge.architecture.Cycle> }
+
+@derive(std.Json)
+pub struct Snapshot {
+    priv schema_version: u64,
+    priv scope: str,
+    priv min_tokens: u64,
+    priv health: PreviousHealth,
+    priv totals: PreviousTotals,
+    priv diagnostics: Vec<PreviousFinding>,
+    priv architecture: PreviousArchitecture,
+}
+
+@derive(std.Json)
+pub struct Comparison {
+    pub health_delta: Option<i64>,
+    pub duplication_percentage_point_delta: f64,
+    pub added_diagnostics: Vec<str>,
+    pub removed_diagnostics: Vec<str>,
+    pub new_high_severity: Vec<str>,
+    pub new_cycles: Vec<Vec<str>>,
+}
+
+pub struct Error { pub message: str }
+
+pub fn decode(text: str, min_tokens: u64) -> Snapshot fails { Error } {
+    let snapshot = try { std.json.decode<Snapshot>(text)? } catch {
+        std.json.Bad { .. } => fail Error { message: "Baseline must be a Centrifuge JSON report" }
+    }
+    if snapshot.schema_version != 1 { fail Error { message: "Unsupported baseline schema version" } }
+    if snapshot.scope != "check" && snapshot.scope != "health" && snapshot.scope != "audit" {
+        fail Error { message: "Baseline must come from check, health, or audit" }
+    }
+    if snapshot.totals.parse_errors > 0 { fail Error { message: "Baseline contains frontend errors" } }
+    if snapshot.min_tokens != min_tokens { fail Error { message: "Baseline uses a different minimum clone size" } }
+    snapshot
+}
+
+pub fn read(path: str, min_tokens: u64) -> Snapshot needs { std.sys.Fs } fails { Error } {
+    let source = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => fail Error { message: "Cannot read baseline $path" }
+        std.Malformed { .. } => fail Error { message: "Invalid UTF-8 in baseline $path" }
+    }
+    decode(source, min_tokens)?
+}
+
+pub fn compare(before: Snapshot, overall: Option<u64>, duplication: f64, findings: Vec<centrifuge.analysis.Diagnostic>,
+    cycles: Vec<centrifuge.architecture.Cycle>) -> Comparison {
+    let seen: Set<str> = []
+    let high: Set<str> = []
+    let active: Set<str> = []
+    let added_diagnostics: Vec<str> = []
+    let removed_diagnostics: Vec<str> = []
+    let new_high_severity: Vec<str> = []
+    let new_cycles: Vec<Vec<str>> = []
+    let old_cycles: Set<str> = []
+    for finding in before.diagnostics {
+        seen.insert(finding.id.clone())
+        if finding.severity == "high" { high.insert(finding.id.clone()) }
+    }
+    for finding in findings {
+        active.insert(finding.id.clone())
+        if !seen.contains(finding.id) { added_diagnostics.push(finding.id.clone()) }
+        if finding.severity == "high" && !high.contains(finding.id) { new_high_severity.push(finding.id.clone()) }
+    }
+    for finding in before.diagnostics {
+        if !active.contains(finding.id) { removed_diagnostics.push(finding.id.clone()) }
+    }
+    for cycle in before.architecture.cycles { old_cycles.insert(std.json.encode(cycle.modules)) }
+    for cycle in cycles {
+        if !old_cycles.contains(std.json.encode(cycle.modules)) { new_cycles.push(cycle.modules.clone()) }
+    }
+    let health_delta: Option<i64> = if overall is .Some(new) && before.health.overall is .Some(old) {
+        .Some(new.to_i64() - old.to_i64())
+    } else { .None }
+    Comparison { health_delta, duplication_percentage_point_delta: duplication - before.totals.duplication_percent,
+        added_diagnostics, removed_diagnostics, new_high_severity, new_cycles }
+}

@@ -1,0 +1,9 @@
+namespace sample.second
+
+pub fn adjust_again(value: u64) -> u64 {
+    let total = value + 11
+    if total > 21 {
+        return total * 3
+    }
+    total + 5
+}

@@ -1,0 +1,119 @@
+namespace centrifuge.dead_code
+
+pub struct Finding {
+    pub rule_id: str,
+    pub path: str,
+    pub span: centrifuge.frontend.Span,
+    pub explanation: str,
+    pub remediation: str,
+    pub evidence: str,
+}
+
+priv fn entry(file: centrifuge.frontend.File, i: u64, rule: str, explanation: str, remediation: str, evidence: str) -> Finding {
+    Finding {
+        rule_id: rule.clone(), path: file.path.clone(), span: centrifuge.frontend.range(file, i, i),
+        explanation: explanation.clone(), remediation: remediation.clone(), evidence: evidence.clone(),
+    }
+}
+
+priv fn uncertain(token: centrifuge.frontend.Token) -> bool {
+    token.text == "quote" || token.text == "derive" || token.text == "meta" || token.text == "generated" ||
+        (token.kind is .String && std.text.contains(token.text, "$") && !std.text.starts_with(token.text, "r"))
+}
+
+priv fn note(name: str, mut counts: Map<str, u64>) {
+    let key = if std.text.starts_with(name, "r#") { name[2..name.len].clone() } else { name.clone() }
+    let count = counts.get_cloned(key) ?? 0
+    counts.insert(key, count + 1)
+}
+
+priv fn declarations(files: Vec<centrifuge.frontend.File>, mut findings: Vec<Finding>) {
+    let counts: Map<str, u64> = []
+    let opaque: Set<str> = []
+    for file in files {
+        if file.problems.len() > 0 { return }
+        for token in file.tokens {
+            if uncertain(token) { opaque.insert(file.module.clone()) }
+            if token.kind is .Word { note(token.text, mut counts) }
+        }
+    }
+    for file in files {
+        if opaque.contains(file.module) || file.tokens.len() < 3 { continue }
+        for i in 0..(file.tokens.len() - 2) {
+            if file.tokens[i].text != "priv" { continue }
+            let kind = file.tokens[i + 1].text
+            if kind != "const" && kind != "struct" && kind != "enum" && kind != "type" { continue }
+            let name = file.tokens[i + 2]
+            if !(name.kind is .Word) || counts.get_cloned(name.text) != .Some(1u64) { continue }
+            if i + 3 < file.tokens.len() && file.tokens[i + 3].text == "." { continue }
+            findings.push(entry(file, i + 2, "CF302", "No source references found for private $kind ${name.text}",
+                "Verify indirect and generated references before removing the declaration.", "Identifier occurs once in scanned source"))
+        }
+    }
+}
+
+priv fn unused_bindings(file: centrifuge.frontend.File, fun: centrifuge.frontend.Function, mut findings: Vec<Finding>) {
+    let counts: Map<str, u64> = []
+    let candidates: Vec<u64> = []
+    for i in (fun.opening + 1)..fun.end {
+        let token = file.tokens[i]
+        if uncertain(token) { return }
+        if token.kind is .Word { note(token.text, mut counts) }
+        if token.text != "let" || i + 2 >= fun.end { continue }
+        let name = i + 1
+        if file.tokens[name].text == "mut" { name += 1 }
+        if name + 1 >= fun.end || !(file.tokens[name].kind is .Word) { continue }
+        let next = file.tokens[name + 1].text
+        if next == "=" || next == ":" { candidates.push(name) }
+    }
+    for i in candidates {
+        let name = file.tokens[i].text
+        if !std.text.starts_with(name, "_") && counts.get_cloned(name) == .Some(1u64) {
+            findings.push(entry(file, i, "CF303", "Local binding $name is never read",
+                "Use the binding or remove it while preserving any effects from its initializer.", "Simple let binding with no other identifier occurrences in the function body"))
+        }
+    }
+}
+
+priv fn after_return(file: centrifuge.frontend.File, first: u64, end: u64) -> Option<u64> {
+    let depth: u64 = 0
+    for i in first..end {
+        let text = file.tokens[i].text
+        if text == "{" || text == "(" || text == "[" {
+            depth += 1
+        } else if text == "}" || text == ")" || text == "]" {
+            if depth == 0 { return .None }
+            depth -= 1
+        } else if depth == 0 && text == ";" {
+            let next = i + 1
+            if next < end && file.tokens[next].text != "}" && file.tokens[next].text != ";" { return .Some(next) }
+            return .None
+        }
+    }
+    .None
+}
+
+priv fn unreachable(file: centrifuge.frontend.File, fun: centrifuge.frontend.Function, mut findings: Vec<Finding>) {
+    for i in (fun.opening + 1)..fun.end {
+        if file.tokens[i].text != "return" { continue }
+        let previous = file.tokens[i - 1].text
+        if previous != "{" && previous != ";" { continue }
+        if after_return(file, i + 1, fun.end) is .Some(next) {
+            findings.push(entry(file, next, "CF304", "Statement follows an unconditional return in the same block",
+                "Remove the unreachable statement or move it before the return.", "Explicit semicolon terminates the preceding return"))
+        }
+    }
+}
+
+pub fn find(files: Vec<centrifuge.frontend.File>) -> Vec<Finding> {
+    let findings: Vec<Finding> = []
+    declarations(files, mut findings)
+    for file in files {
+        if file.problems.len() > 0 { continue }
+        for fun in file.functions {
+            unused_bindings(file, fun, mut findings)
+            unreachable(file, fun, mut findings)
+        }
+    }
+    findings
+}

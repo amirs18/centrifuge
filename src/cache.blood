@@ -1,0 +1,93 @@
+namespace centrifuge.cache
+
+@derive(std.Json)
+priv struct Entry {
+    source: str,
+    file: centrifuge.frontend.File,
+}
+
+pub struct Cache {
+    pub directory: str = "",
+    pub hits: u64 = 0,
+    pub misses: u64 = 0,
+    pub write_errors: u64 = 0,
+}
+
+priv const CACHE_VERSION: u64 = 2
+
+pub fn prepare(path: str) -> Cache needs { std.sys.Fs } fails { centrifuge.workspace.Error } {
+    if path == "" { return Cache {} }
+    try {
+        if !std.sys.Fs.exists(path)? {
+            let _ = try std.sys.Fs.create_dir(path)
+        }
+        let metadata = std.sys.Fs.lstat(path)?
+        if !(metadata.kind is .Dir) {
+            fail centrifuge.workspace.Error { message: "Cache path must be a directory: $path" }
+        }
+    } catch {
+        std.sys.IoError { .. } => fail centrifuge.workspace.Error { message: "Cannot access cache directory $path" }
+        _ => ?
+    }
+    Cache { directory: path.clone() }
+}
+
+priv fn key(directory: str, source: str) -> str {
+    let hash = std.hash.xxh64(source, 0)
+    let name = "frontend-$CACHE_VERSION-$hash.json"
+    std.path.join(directory, name)
+}
+
+priv fn read(path: str) -> Option<Entry> needs { std.sys.Fs } {
+    try {
+        let source = std.sys.Fs.read_text(path)?
+        std.json.decode<Entry>(source)?
+    }
+}
+
+priv fn valid(file: centrifuge.frontend.File, source: str) -> bool {
+    if file.tokens.len() != file.mates.len() || file.problems.len() > 0 || file.lines > source.len ||
+        file.code_lines > file.lines { return false }
+    let last: u64 = 0
+    for i in 0..file.tokens.len() {
+        let token = file.tokens[i]
+        let start = token.span.start.byte
+        let end = token.span.end.byte
+        if start < last || end <= start || end > source.len || token.span.start.line == 0 ||
+            token.span.end.line < token.span.start.line || token.span.end.line > file.lines + 1 { return false }
+        if !std.text.is_char_boundary(source, start) || !std.text.is_char_boundary(source, end) ||
+            token.text != source[start..end] { return false }
+        let mate = file.mates[i]
+        if mate < i || mate > file.tokens.len() { return false }
+        last = end
+    }
+    let after: u64 = 0
+    for fun in file.functions {
+        if fun.first < after || fun.first >= fun.opening || fun.opening >= fun.end || fun.end >= file.tokens.len() { return false }
+        if file.mates[fun.opening] != fun.end || file.tokens[fun.first].text != "fn" ||
+            file.tokens[fun.opening].text != "{" || file.tokens[fun.end].text != "}" { return false }
+        after = fun.end + 1
+    }
+    true
+}
+
+pub fn load(mut cache: Cache, path: str, move source: str) -> centrifuge.frontend.File needs { std.sys.Fs } {
+    if cache.directory == "" { return centrifuge.frontend.parse(path.clone(), source) }
+    let filename = key(cache.directory, source)
+    if read(filename) is .Some(entry) && entry.source == source && valid(entry.file, source) {
+        cache.hits += 1
+        entry.file.path = path.clone()
+        return entry.file
+    }
+    cache.misses += 1
+    let file = centrifuge.frontend.parse(path.clone(), source)
+    if file.problems.len() == 0 {
+        let entry = Entry { source, file }
+        let bytes = std.json.encode(entry)
+        try { std.sys.Fs.write_atomic(filename, bytes)? } catch {
+            std.sys.IoError { .. } => { cache.write_errors += 1 }
+        }
+        return entry.file
+    }
+    file
+}
