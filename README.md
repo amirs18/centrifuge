@@ -27,27 +27,30 @@ cd centrifuge
 blood build centrifuge_app.main --release -o centrifuge
 ```
 
-### Run the CLI through Blood
+### Install the CLI from a Blood package
 
 Install the CLI package inside a Blood project. If your manifest sets a `caps` list, include `.Fs`, `.Env`, `.Stdio`, and `.Scheduler`.
 
 ```sh
-blood pkg add github:amirs18/centrifuge@v0.1.4 \
+blood pkg add github:amirs18/centrifuge@v0.1.5 \
   --path cmd --name centrifuge_cli --caps Fs,Env,Stdio,Scheduler
 
 cli="$(blood pkg info centrifuge_cli --format=tty | sed -n 's/^  cached: //p')/bin/centrifuge"
-sh "$cli" health src
-sh "$cli" check src --format json
+sh "$cli" --install-to "$HOME/.local/bin"
+export PATH="$HOME/.local/bin:$PATH"
+
+centrifuge health src
+centrifuge check src --format json
 ```
 
-Blood 0.0.26 requires an application entry point for CLI host capabilities. The runner creates that entry point in a temporary workspace each time it builds the CLI from the project's locked sources. Run it from the project root. Relative paths and exit codes work like the standalone CLI, and the runner leaves your project files untouched.
+Blood 0.0.26 adds the package to your project. The one-time runner step builds the executable locally from locked sources and installs it to the chosen directory. It replaces an existing `centrifuge` executable there. Keep that directory on your `PATH` to use `centrifuge` in future shells. To run without installing a binary, use `sh "$cli" health src` from the project root.
 
 ### Add the library to a Blood project
 
 Add the analysis library on its own when you want to call Centrifuge from Blood code.
 
 ```sh
-blood pkg add github:amirs18/centrifuge@v0.1.4 --path src --name centrifuge
+blood pkg add github:amirs18/centrifuge@v0.1.5 --path src --name centrifuge
 ```
 
 Parse and analyze source text inside your own program. These calls require no host capabilities.

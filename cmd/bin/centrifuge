@@ -1,6 +1,18 @@
 #!/bin/sh
-# Build the CLI from a Blood project's locked packages and run it in place.
+# Build the CLI from a Blood project's locked packages and run or install it.
 set -eu
+
+install_dir=
+if [ "${1-}" = --install-to ]; then
+    if [ "$#" -ne 2 ] || [ -z "$2" ]; then
+        printf '%s\n' 'Usage: sh centrifuge --install-to DIRECTORY' >&2
+        exit 2
+    fi
+    case "$2" in
+        /*) install_dir=$2 ;;
+        *) install_dir=$PWD/$2 ;;
+    esac
+fi
 
 package_path() {
     info=$(blood pkg info "$1" --format=tty) || return 1
@@ -47,4 +59,15 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
 BLOOD
 
 (cd "$scratch" && blood build centrifuge_app.main --release -o centrifuge >&2)
-"$scratch/centrifuge" "$@"
+if [ -n "$install_dir" ]; then
+    target=$install_dir/centrifuge
+    if [ -d "$target" ]; then
+        printf 'centrifuge: destination is a directory: %s\n' "$target" >&2
+        exit 2
+    fi
+    mkdir -p "$install_dir"
+    install -m 755 "$scratch/centrifuge" "$target"
+    printf 'Installed %s\n' "$target"
+else
+    "$scratch/centrifuge" "$@"
+fi
