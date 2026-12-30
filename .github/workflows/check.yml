@@ -27,10 +27,11 @@ jobs:
           blood --version
           blood check
           blood test
-          blood build --release -o centrifuge
+          blood build centrifuge_cli.main --release -o centrifuge
       - name: Test CLI and analyze Centrifuge
         run: |
           tests/integration.sh
+          tests/package.sh
           ./centrifuge audit src --quiet
       - name: Package Linux release binary
         run: |

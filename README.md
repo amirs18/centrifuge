@@ -1,41 +1,85 @@
-<img src="docs/centrifuge.svg" alt="Centrifuge icon" width="64" align="right">
+<p align="center">
+  <img src="docs/centrifuge.png" width="112" height="112" alt="Centrifuge rotor">
+</p>
 
-# Centrifuge
+<h1 align="center">Centrifuge</h1>
 
-Centrifuge is a deterministic static analyzer for Anomaly's Blood language, written in Blood.
+<p align="center">Find duplicate code, trace callers, and catch architecture regressions in Blood.</p>
 
-**Inspired by [Fallow](https://github.com/fallow-rs/fallow).** Credit to the Fallow project and its contributors for the code-health workflow that shaped Centrifuge's approach to duplication, dead code, complexity, architecture, and actionable reports.
+<p align="center">
+  <a href="https://github.com/amirs18/centrifuge/releases/latest">Download</a> ·
+  <a href="https://blood.so/project/amirs18--centrifuge/">Blood.so</a> ·
+  <a href="docs/metrics.md">Metrics</a> ·
+  <a href="benchmarks/agents/README.md">Agent benchmarks</a>
+</p>
 
-See [the roadmap](ROADMAP.md) for progress, [the architecture](ARCHITECTURE.md) for the analysis pipeline, and [the metrics reference](docs/metrics.md) for score definitions.
+![Centrifuge scans three Blood files, finds a clone family, and filters the result to JSON an agent can inspect](docs/demo.gif)
 
-## Build and run
+## Install
 
-Install Blood 0.0.26 before building the native executable. [Official release](https://github.com/anomalyco/blood/releases/tag/v0.0.26)
+Download the native archive for macOS ARM64 or Linux x86-64, extract it, and run `./centrifuge --help`. The release ships checksums for both archives. [GitHub releases](https://github.com/amirs18/centrifuge/releases/latest)
+
+Build from source with Blood 0.0.26.
 
 ```sh
-blood build --release -o centrifuge
-./centrifuge health ./src
-./centrifuge dupes --path ./src --min-tokens 50
-./centrifuge check --format json --output report.json
-./centrifuge audit --fail-under 80
+git clone https://github.com/amirs18/centrifuge.git
+cd centrifuge
+blood build centrifuge_cli.main --release -o centrifuge
 ```
 
-Download the platform archive from the [GitHub releases](https://github.com/amirs18/centrifuge/releases), or build from source as above.
+### Add the library to a Blood project
 
-The CLI runs `check` by default. Run `./centrifuge --help` for the current commands and options. It accepts regular `.blood` files and directories. Directory discovery skips hidden entries, symlinks, `build`, `fixtures`, and package/workspace manifests. Point directly at a fixture directory to analyze it. Repeat `--exclude` for root-relative paths or basenames.
-
-Exit status is **0** when analysis succeeds and configured gates pass, **1** when a gate fails, and **2** for invalid usage, unreadable inputs, or recognized frontend errors. Recognized frontend errors produce source diagnostics and suppress the affected health scores. The structural frontend is suitable for metrics. Use `blood check` for language validity.
-
-The [version 1 JSON Schema](docs/report.schema.json) describes the report envelope. It carries `schema_version`, project totals, per-module and per-file health, named function metrics, diagnostics, and clone families. Find the metric formulas and frontend coverage in [the metrics reference](docs/metrics.md).
-
-`reuse` lists observed calls, unique callers, and cross-namespace use. `dead-code` reports conservative source findings. `architecture` lists observed namespace dependencies. `graph` exports the resolved dependency graph as Mermaid, DOT, or JSON.
+From your Blood project, add the analysis library. Use the release archive or build command above for the standalone CLI.
 
 ```sh
+blood pkg add github:amirs18/centrifuge@v0.1.1
+```
+
+Parse and analyze source text inside your own program. These calls require no host capabilities.
+
+```blood
+namespace demo
+
+pub fn main() -> u8 {
+    let file = centrifuge.frontend.parse("sample.blood",
+        "namespace demo\npub fn twice(n: u64) -> u64 { n + n }")
+    let report = centrifuge.analysis.run([file], "check", 30, "info")
+    if report.totals.functions == 1 && report.totals.parse_errors == 0 { 0 } else { 1 }
+}
+```
+
+## Quick start
+
+```sh
+./centrifuge health src
+./centrifuge dupes src --min-tokens 30
 ./centrifuge reuse src
-./centrifuge dead-code src
 ./centrifuge graph src --format mermaid --output dependencies.mmd
 ```
 
+| Goal | Command |
+| --- | --- |
+| Find functions that could be simplified | `centrifuge complexity src` |
+| Review unused private definitions | `centrifuge dead-code src` |
+| Review namespace cycles and boundaries | `centrifuge architecture src` |
+| Send findings to your CI tooling | `centrifuge check src --format sarif --output findings.sarif` |
+| Fail CI below a health score | `centrifuge audit src --fail-under 80` |
+
+The default command is `check`. Commands accept directories or individual `.blood` files. Repeat `--exclude` for root-relative paths or basenames. Exit codes are **0** for success, **1** for a failed gate, and **2** for execution or frontend errors. The structural frontend provides analysis metrics. Use `blood check` to validate language correctness.
+
+## Use it with a coding agent
+
+Give the agent a small, actionable slice of the report. This demo uses a fixture in this repository and returns one clone family with exact source locations.
+
+```sh
+./centrifuge dupes fixtures/clones --min-tokens 15 --format json |
+  jq '.clone_families[0] | {kind, token_count, occurrences: [.occurrences[] |
+      {path, line: .span.start.line}]}'
+```
+
+> Review the clone family from Centrifuge. Read each occurrence, explain which behavior must remain configurable, and extract a shared helper only if the callers can keep their existing behavior. Run the native tests and compare the clone report before and after the change.
+
+For an impact review, run `centrifuge reuse src --format json`. Join `graph.calls` to `symbols` by ID, then have the agent verify the named call sites before changing a function signature. The [agent benchmark](benchmarks/agents/README.md#example-agent-lookup) shows the full `jq` query on Vein.
 
 ## Configuration and CI
 
@@ -66,4 +110,11 @@ SARIF reports follow [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.
 
 ## Evaluation
 
-See the [repository corpus results](benchmarks/corpus.md) for runs against external Blood projects and the [coding-agent benchmark](benchmarks/agents/README.md) for the paired source-triage tasks.
+See the [repository corpus results](benchmarks/corpus.md) for runs against external Blood projects and the [coding-agent benchmark](benchmarks/agents/README.md) for paired source-triage and native refactoring trials.
+
+
+## Credits
+
+Centrifuge is written in Blood. [Fallow](https://github.com/fallow-rs/fallow) and its contributors inspired the code-health workflow, including duplication, dead code, complexity, architecture, and actionable reports.
+
+[Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md) · [JSON schema](docs/report.schema.json) · [Contributing](CONTRIBUTING.md)

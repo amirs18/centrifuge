@@ -41,23 +41,3 @@ pub fn decode(text: str) -> Settings fails { Error } {
     }
     settings
 }
-
-pub fn read(path: str) -> Settings needs { std.sys.Fs } fails { Error } {
-    if path == "" { return Settings {} }
-    let text = try { std.sys.Fs.read_text(path)? } catch {
-        std.sys.IoError { .. } => fail Error { message: "Cannot read configuration $path" }
-        std.Malformed { .. } => fail Error { message: "Invalid UTF-8 in configuration $path" }
-    }
-    decode(text)?
-}
-
-pub fn initialize(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let fd = std.sys.Fs.open(path, .CreateNew)?
-    let template = "${std.json.encode_pretty(Settings {})}\n"
-    try { std.sys.Fs.write_all(fd, template)? } catch { error => {
-        std.sys.Fs.close_quiet(move fd)
-        let _ = try std.sys.Fs.remove(path)
-        fail error
-    } }
-    std.sys.Fs.close(move fd)?
-}

@@ -1,4 +1,4 @@
-namespace centrifuge.cache
+namespace centrifuge_cli.cache
 
 @derive(std.Json)
 priv struct Entry {
@@ -15,7 +15,7 @@ pub struct Cache {
 
 priv const CACHE_VERSION: u64 = 2
 
-pub fn prepare(path: str) -> Cache needs { std.sys.Fs } fails { centrifuge.workspace.Error } {
+pub fn prepare(path: str) -> Cache needs { std.sys.Fs } fails { centrifuge_cli.workspace.Error } {
     if path == "" { return Cache {} }
     try {
         if !std.sys.Fs.exists(path)? {
@@ -23,10 +23,10 @@ pub fn prepare(path: str) -> Cache needs { std.sys.Fs } fails { centrifuge.works
         }
         let metadata = std.sys.Fs.lstat(path)?
         if !(metadata.kind is .Dir) {
-            fail centrifuge.workspace.Error { message: "Cache path must be a directory: $path" }
+            fail centrifuge_cli.workspace.Error { message: "Cache path must be a directory: $path" }
         }
     } catch {
-        std.sys.IoError { .. } => fail centrifuge.workspace.Error { message: "Cannot access cache directory $path" }
+        std.sys.IoError { .. } => fail centrifuge_cli.workspace.Error { message: "Cannot access cache directory $path" }
         _ => ?
     }
     Cache { directory: path.clone() }

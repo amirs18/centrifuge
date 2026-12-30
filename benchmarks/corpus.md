@@ -26,7 +26,7 @@ Zero frontend errors describe Centrifuge's structural scan. These runs exercised
 Clone each repository at the commit in [corpus.tsv](corpus.tsv) using the first column as the checkout directory name. The runner requires clean checkouts and writes raw JSON reports and timing files to the last argument.
 
 ```sh
-blood build --release -o centrifuge
+blood build centrifuge_cli.main --release -o centrifuge
 benchmarks/corpus.sh ./centrifuge /path/to/checkouts build/corpus
 ```
 

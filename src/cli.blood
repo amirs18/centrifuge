@@ -22,7 +22,7 @@ pub struct Options {
 }
 
 pub fn help() -> str {
-    let text: str = "Centrifuge 0.1.0\n\nUsage: centrifuge [check|health|dupes|reuse|complexity|dead-code|architecture|graph|audit|init] [PATH] [OPTIONS]\n\n"
+    let text: str = "Centrifuge 0.1.1\n\nUsage: centrifuge [check|health|dupes|reuse|complexity|dead-code|architecture|graph|audit|init] [PATH] [OPTIONS]\n\n"
     text.push("  --path PATH             Analyze a directory or .blood file (default .)\n")
     text.push("  --format FORMAT         text, json, sarif, or mermaid/dot for graph\n")
     text.push("  --baseline PATH         Compare against a previous JSON check report\n")
@@ -33,7 +33,7 @@ pub fn help() -> str {
     text.push("  --min-severity LEVEL    Filter findings by info, low, medium, or high\n")
     text.push("  --jobs N                Parallel frontend workers (1–64, default 1)\n")
     text.push("  --min-tokens N          Clone window size (8–1000000, default 30)\n")
-    text.push("  --fail-under SCORE      Fail when health falls below this score (0–100)\n")
+    text.push("  --fail-under SCORE      Fail when health falls below this score (0.1.1)\n")
     text.push("  --quiet                 Show only totals in text output\n")
     text.push("  --verbose               Show discovery information on stderr\n")
     text.push("  --no-color              Use plain text (the default)\n")

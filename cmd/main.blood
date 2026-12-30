@@ -1,31 +1,31 @@
-namespace centrifuge
+namespace centrifuge_cli
 
 priv struct Batch {
     files: Vec<centrifuge.frontend.File>,
-    cache: centrifuge.cache.Cache,
+    cache: centrifuge_cli.cache.Cache,
 }
 
 priv fn read_batch(paths: Vec<str>, directory: str, first: u64, end: u64) -> Batch needs { std.sys.Fs }
-    fails { centrifuge.workspace.Error } {
-    let cache = centrifuge.cache.Cache { directory: directory.clone() }
+    fails { centrifuge_cli.workspace.Error } {
+    let cache = centrifuge_cli.cache.Cache { directory: directory.clone() }
     let files: Vec<centrifuge.frontend.File> = []
     for i in first..end {
         let path = paths[i]
-        let source = centrifuge.workspace.read_source(path)?
-        files.push(centrifuge.cache.load(mut cache, path, source))
+        let source = centrifuge_cli.workspace.read_source(path)?
+        files.push(centrifuge_cli.cache.load(mut cache, path, source))
     }
     Batch { files, cache }
 }
 
 priv fn read_files(paths: Vec<str>, directory: str, jobs: u64) -> Batch needs { std.sys.Fs, std.tasks.Tasks }
-    fails { centrifuge.workspace.Error } {
+    fails { centrifuge_cli.workspace.Error } {
     let workers = if jobs < paths.len() { jobs } else { paths.len() }
     if workers < 2 { return read_batch(paths, directory, 0, paths.len())? }
-    let batches = std.tasks.run_workers(workers, |i| -> Result<Batch, centrifuge.workspace.Error> {
+    let batches = std.tasks.run_workers(workers, |i| -> Result<Batch, centrifuge_cli.workspace.Error> {
         try { read_batch(paths, directory, paths.len() * i / workers, paths.len() * (i + 1) / workers)? }
     })
     let files: Vec<centrifuge.frontend.File> = []
-    let cache = centrifuge.cache.Cache { directory: directory.clone() }
+    let cache = centrifuge_cli.cache.Cache { directory: directory.clone() }
     for batch in move batches {
         match move batch {
             .Ok(ready) => {
@@ -41,10 +41,10 @@ priv fn read_files(paths: Vec<str>, directory: str, jobs: u64) -> Batch needs { 
 }
 
 priv fn run(opts: centrifuge.cli.Options) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks }
-    fails { centrifuge.workspace.Error, centrifuge.config.Error, centrifuge.baseline.Error, std.sys.IoError } {
+    fails { centrifuge_cli.workspace.Error, centrifuge.config.Error, centrifuge.baseline.Error, std.sys.IoError } {
     if opts.command == "init" {
         let target = if opts.config != "" { opts.config.clone() } else { std.path.join(opts.path, "centrifuge.json") }
-        centrifuge.config.initialize(target)?
+        centrifuge_cli.io.initialize_config(target)?
         std.sys.Stdio.write_out("Created $target\n")?
         return 0
     }
@@ -56,21 +56,21 @@ priv fn run(opts: centrifuge.cli.Options) -> u8 needs { std.sys.Fs, std.sys.Stdi
         let candidate = std.path.join(root, "centrifuge.json")
         if std.sys.Fs.exists(candidate)? { candidate } else { "" }
     }
-    let settings = centrifuge.config.read(config_path)?
+    let settings = centrifuge_cli.io.read_config(config_path)?
     if opts.baseline == "" && (settings.no_new_cycles || settings.no_new_high_severity || settings.no_health_regression) {
         fail centrifuge.baseline.Error { message: "Configured baseline gates require --baseline" }
     }
     let baseline: Option<centrifuge.baseline.Snapshot> = if opts.baseline == "" {
         .None
     } else {
-        .Some(centrifuge.baseline.read(opts.baseline, opts.min_tokens)?)
+        .Some(centrifuge_cli.io.read_baseline(opts.baseline, opts.min_tokens)?)
     }
-    let paths = centrifuge.workspace.discover(opts.path, opts.exclusions)?
+    let paths = centrifuge_cli.workspace.discover(opts.path, opts.exclusions)?
     if paths.len() == 0 {
-        fail centrifuge.workspace.Error { message: "No Blood source files found under ${opts.path}" }
+        fail centrifuge_cli.workspace.Error { message: "No Blood source files found under ${opts.path}" }
     }
     if opts.verbose { std.sys.Stdio.eprintln("Analyzing ${paths.len()} Blood source files under ${opts.path}") }
-    let prepared = centrifuge.cache.prepare(opts.cache)?
+    let prepared = centrifuge_cli.cache.prepare(opts.cache)?
     let batch = read_files(paths, prepared.directory, opts.jobs)?
     let cache = batch.cache
     if opts.verbose && cache.directory != "" {
@@ -148,13 +148,13 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     try {
         let opts = centrifuge.cli.parse(args)?
         if opts.help { std.sys.Stdio.write_out(centrifuge.cli.help())?; return 0 }
-        if opts.version { std.sys.Stdio.write_out("centrifuge 0.1.0\n")?; return 0 }
+        if opts.version { std.sys.Stdio.write_out("centrifuge 0.1.1\n")?; return 0 }
         provide { std.tasks.PoolTasks } { run(opts)? }
     } catch {
         centrifuge.cli.Error { message } => { std.sys.Stdio.eprintln("centrifuge: $message"); 2 }
         centrifuge.baseline.Error { message } => { std.sys.Stdio.eprintln("centrifuge: $message"); 2 }
         centrifuge.config.Error { message } => { std.sys.Stdio.eprintln("centrifuge: $message"); 2 }
-        centrifuge.workspace.Error { message } => { std.sys.Stdio.eprintln("centrifuge: $message"); 2 }
+        centrifuge_cli.workspace.Error { message } => { std.sys.Stdio.eprintln("centrifuge: $message"); 2 }
         std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("centrifuge: I/O failed for $path"); 2 }
     }
 }
