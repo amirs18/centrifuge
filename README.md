@@ -58,7 +58,7 @@ Blood compiles and runs the CLI from the fetched package. To create a standalone
 Add the analysis library on its own when you want to call Centrifuge from Blood code.
 
 ```sh
-blood pkg add github:amirs18/centrifuge@v0.1.2 --path src
+blood pkg add github:amirs18/centrifuge@v0.1.2 --path src --name centrifuge
 ```
 
 Parse and analyze source text inside your own program. These calls require no host capabilities.
