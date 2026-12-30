@@ -13,7 +13,7 @@
   <a href="benchmarks/agents/README.md">Agent benchmarks</a>
 </p>
 
-![Centrifuge installs from Blood sources, scores three files, and writes a clone report for an agent](docs/demo.gif)
+![Terminal demo of the one-command install, Centrifuge scanning its own Blood source, and a JSON clone report with a coding-agent prompt](docs/demo.gif)
 
 ## Install
 
