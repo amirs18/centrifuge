@@ -18,6 +18,6 @@ On the checker input, a separate cold cache run took 0.73 seconds and a warm run
 Reproduce the four scans from a checkout of Blood’s release tag. The benchmark script uses `jq` to summarize counts.
 
 ```sh
-blood build centrifuge_cli.main --release -o centrifuge
+blood build centrifuge_app.main --release -o centrifuge
 benchmarks/run.sh ./centrifuge /path/to/blood 4
 ```

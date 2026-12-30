@@ -22,6 +22,6 @@ while IFS="$(printf '\t')" read -r name repository commit; do
         --output "$output/$name.json" 2>"$output/$name.time"
     elapsed=$(awk '$1=="real" {print $2}' "$output/$name.time")
     jq -c --arg name "$name" --arg commit "$commit" --argjson seconds "$elapsed" \
-        '{name:$name, commit:$commit, seconds:$seconds} + (.totals | {files,lines,code_lines,functions,parse_errors})' \
+        '{name:$name, commit:$commit, seconds:$seconds} + (.totals | {files,lines,code_lines,functions,parse_errors,duplication_percent}) + {health:.health.overall,cycles:(.architecture.cycles|length)}' \
         "$output/$name.json"
 done < "$manifest"

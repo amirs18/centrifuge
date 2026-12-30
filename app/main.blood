@@ -1,0 +1,5 @@
+namespace centrifuge_app
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    provide { std.tasks.PoolTasks } { centrifuge_cli.launch() }
+}

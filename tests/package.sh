@@ -24,7 +24,7 @@ BLOOD
 if [ "$#" -gt 0 ]; then
     blood pkg add "$@"
 else
-    blood pkg add "file://$root" --name centrifuge --rev "$(git -C "$root" rev-parse HEAD)"
+    blood pkg add "file://$root" --path src --name centrifuge --rev "$(git -C "$root" rev-parse HEAD)"
 fi
 blood check
 blood run

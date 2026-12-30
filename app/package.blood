@@ -1,0 +1,6 @@
+Package {
+    name: "centrifuge_app"
+    entry: "centrifuge_app.main"
+    caps: [.Fs, .Env, .Stdio, .Scheduler]
+    deps: [Dep { name: "centrifuge_cli", caps: [.Fs, .Env, .Stdio, .Scheduler] }]
+}

@@ -1,7 +1,6 @@
 Package {
     name: "centrifuge"
-    version: "0.1.1"
-    src: "src"
+    version: "0.1.2"
     caps: []
     test_caps: []
 }

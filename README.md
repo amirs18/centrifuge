@@ -24,15 +24,41 @@ Build from source with Blood 0.0.26.
 ```sh
 git clone https://github.com/amirs18/centrifuge.git
 cd centrifuge
-blood build centrifuge_cli.main --release -o centrifuge
+blood build centrifuge_app.main --release -o centrifuge
 ```
+
+### Run the CLI through Blood
+
+Install the CLI source into your Blood project. If your manifest sets a `caps` list, include `.Fs`, `.Env`, `.Stdio`, and `.Scheduler`.
+
+```sh
+blood pkg add github:amirs18/centrifuge@v0.1.2 \
+  --path cmd --name centrifuge_cli --caps Fs,Env,Stdio,Scheduler
+```
+
+Add this launcher as `src/centrifuge.blood`, or place it in your package's configured source directory. Blood 0.0.26 requires the consuming project to own this entry point and provide the worker pool.
+
+```blood
+namespace centrifuge_app
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    provide { std.tasks.PoolTasks } { centrifuge_cli.launch() }
+}
+```
+
+```sh
+blood run centrifuge_app.main -- health src
+blood run centrifuge_app.main -- check src --format json
+```
+
+Blood compiles and runs the CLI from the fetched package. To create a standalone executable from the same project, run `blood build centrifuge_app.main --release -o centrifuge`.
 
 ### Add the library to a Blood project
 
-From your Blood project, add the analysis library. Use the release archive or build command above for the standalone CLI.
+Add the analysis library on its own when you want to call Centrifuge from Blood code.
 
 ```sh
-blood pkg add github:amirs18/centrifuge@v0.1.1
+blood pkg add github:amirs18/centrifuge@v0.1.2 --path src
 ```
 
 Parse and analyze source text inside your own program. These calls require no host capabilities.
@@ -108,7 +134,23 @@ Use `--baseline report.json` with `check`, `health`, or `audit` to get health an
 
 SARIF reports follow [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html). Parallel workers preserve source order. The opt-in frontend cache is local, stores source text, and reuses parsed files by verified content. Use a trusted directory. See [benchmarks](benchmarks/README.md) for measured costs and hardware.
 
-## Evaluation
+## Public repository health
+
+These are snapshots from eight pinned public Blood repositories. Scores reflect Centrifuge's default rules, the files in each scan, and the pinned source revision.
+
+| Repository | Physical lines | Health / 100 | Duplicated code | Observed cycles |
+| --- | ---: | ---: | ---: | ---: |
+| [Bloodshot](https://github.com/anomalyco/bloodshot) | 501,031 | 85 | 23.94% | 1 |
+| [Blood Browser](https://github.com/context-dot-dev/blood-browser) | 369,651 | 86 | 20.25% | 1 |
+| [Napkin Canvas](https://github.com/rassul-red/napkin-canvas) | 237,486 | 89 | 10.69% | 0 |
+| [Blood Web](https://github.com/anomalyco/blood-web) | 54,304 | 86 | 32.02% | 0 |
+| [Vein](https://github.com/AidenGeunGeun/Vein) | 25,028 | 93 | 4.78% | 0 |
+| [BloodDesk](https://github.com/dafenxz0/blooddesk) | 14,202 | 86 | 22.06% | 0 |
+| [Blood Watch](https://github.com/anomalyco/blood-watch) | 13,080 | 89 | 13.59% | 0 |
+| [batatui](https://github.com/orhun/batatui) | 6,684 | 91 | 7.00% | 0 |
+
+[Scan methodology and timings](benchmarks/corpus.md) · [Pinned commits](benchmarks/corpus.tsv) · [Score formulas](docs/metrics.md)
+
 
 See the [repository corpus results](benchmarks/corpus.md) for runs against external Blood projects and the [coding-agent benchmark](benchmarks/agents/README.md) for paired source-triage and native refactoring trials.
 
