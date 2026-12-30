@@ -13,7 +13,7 @@
   <a href="benchmarks/agents/README.md">Agent benchmarks</a>
 </p>
 
-![Centrifuge scans three Blood files, finds a clone family, and filters the result to JSON an agent can inspect](docs/demo.gif)
+![Centrifuge installs from Blood sources, scores three files, and writes a clone report for an agent](docs/demo.gif)
 
 ## Install
 
