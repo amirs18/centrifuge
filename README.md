@@ -17,6 +17,14 @@
 
 ## Install
 
+With Blood on your `PATH`, install Centrifuge from any directory.
+
+```sh
+curl -fsSL https://github.com/amirs18/centrifuge/releases/download/v0.1.5/install.sh | sh
+```
+
+The installer fetches the pinned Blood package, builds it locally, and installs `centrifuge` into `~/.local/bin`. If that directory is already on your `PATH`, run `centrifuge --help` immediately. Otherwise add it once with `export PATH="$HOME/.local/bin:$PATH"`. To choose a different install directory, replace `| sh` with `| sh -s -- /path/to/bin`. [Installer source](scripts/install.sh)
+
 Download the native archive for macOS ARM64 or Linux x86-64, extract it, and run `./centrifuge --help`. The release ships checksums for both archives. [GitHub releases](https://github.com/amirs18/centrifuge/releases/latest)
 
 Build from source with Blood 0.0.26.

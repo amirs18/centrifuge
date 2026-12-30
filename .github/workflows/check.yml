@@ -33,6 +33,7 @@ jobs:
           tests/integration.sh
           tests/package.sh
           tests/package-cli.sh
+          tests/install.sh
           ./centrifuge audit src --quiet
       - name: Package Linux release binary
         run: |
