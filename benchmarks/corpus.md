@@ -18,7 +18,7 @@ Zero frontend errors describe Centrifuge's structural scan. These runs exercised
 ## Findings from integration
 
 - **Napkin Canvas exposed a pathological clone search.** The original full scan took 155.57 seconds. Requiring an operation token in each candidate seed cut a follow-up to 0.86 seconds and a subsequent corpus run to 0.46 seconds. The old and new scans counted 22,545 duplicated lines. The family count changed from 5,682 to 5,681. The new filter avoids building large buckets for interchangeable literal-only windows.
-- **Blood Browser supported an end-to-end baseline gate.** A clean baseline audit exited 0 and wrote SARIF. Two synthetic packages with reciprocal calls were added to a disposable checkout. The audit reported `probe.alpha → probe.beta → probe.alpha` as a new cycle and exited 1. The upstream checkout was untouched.
+- **Blood Browser supported an end-to-end baseline gate.** A clean baseline audit exited 0 and wrote SARIF. Two synthetic namespaces with reciprocal calls were added to a disposable checkout. The audit reported `probe.alpha → probe.beta → probe.alpha` as a new cycle and exited 1. The upstream checkout was untouched.
 - **Vein supported call-site impact analysis.** The reuse report and call graph identified four named callers of `audio.split`. Reading each qualified call site confirmed the locations and identified the calls inside test blocks.
 
 ## Reproduce

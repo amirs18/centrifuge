@@ -49,7 +49,10 @@ def is_correct(answer, checks):
         project = lambda row: (row.get("function"), row.get("file"))
         return (
             len(actual) == len(checks["callers"])
-            and all(isinstance(row, dict) for row in actual)
+            and all(
+                isinstance(row, dict) and all(isinstance(row.get(key), str) for key in ("function", "file"))
+                for row in actual
+            )
             and {project(row) for row in actual} == {project(row) for row in checks["callers"]}
         )
     line = answer.get("line")
