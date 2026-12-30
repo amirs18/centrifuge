@@ -42,3 +42,22 @@ centrifuge reuse . --format json |
     | map({function: .name, file: .path, line: .span.start.line})
   '
 ```
+
+## Native refactor trial
+
+[refactor.py](refactor.py) gives paired agents writable snapshots of Centrifuge v0.1.0 and asks them to extract a duplicate token comparison policy. The evaluator independently checks the changed Blood file, runs the native unit suite, builds the patched CLI, and compares its clone results against v0.1.0 on the clone fixture and a pinned Blood Web checkout at two token thresholds. It also uses the released analyzer on the patch to confirm that both matchers call a new shared private function and that their largest shared clone shrank.
+
+The source snapshots are temporary. Trial patches are never applied to the Centrifuge worktree. Use the v0.1.0 release binary and Blood 0.0.26. The Centrifuge checkout must contain the v0.1.0 commit, and Blood Web must be at the revision in [cases.json](cases.json).
+
+```sh
+python3 benchmarks/agents/refactor.py ./centrifuge /path/to/blood . /path/to/blood-web refactor.jsonl --repeats 2
+```
+
+In two trials per arm with Codex CLI 0.180.0 and `gpt-6.2-sol` at low effort, all four patches passed the native evaluator. Each extracted a shared helper and reduced the largest clone between the two matchers from 74 to 62 tokens. Clone-family and structural-similarity JSON matched the release on all three verifier inputs. [Per-trial results](refactor-results.jsonl)
+
+| Arm | Verified patches | Median agent time | Median shell calls | Median model input tokens |
+| --- | ---: | ---: | ---: | ---: |
+| Standard search | 2/2 | 25.80 s | 5.5 | 99,967 |
+| With Centrifuge | 2/2 | 27.11 s | 6 | 88,925 |
+
+The assisted arm used about 11% fewer input tokens and took about 5% longer in this small trial. The timings cover agent work only. The evaluator ran after each agent finished.

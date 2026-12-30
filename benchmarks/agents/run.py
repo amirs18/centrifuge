@@ -64,6 +64,38 @@ def is_correct(answer, checks):
     )
 
 
+def execute_trial(args, target, prompt, sandbox="read-only", env=None):
+    command = [
+        args.codex, "exec", "--json", "--ephemeral", "--ignore-user-config",
+        "--ignore-rules", "--no-read-memories", "--no-subagents", "--web-search",
+        "disabled", "--sandbox", sandbox, "--skip-git-repo-check",
+        "--model", args.model, "--effort", args.effort, "-",
+    ]
+    start = time.monotonic()
+    try:
+        proc = subprocess.run(command, cwd=target, input=prompt, text=True, capture_output=True, timeout=args.timeout, env=env)
+        output, status = proc.stdout, proc.returncode
+    except subprocess.TimeoutExpired as error:
+        output, status = (error.stdout or b"").decode(errors="replace"), 124
+    elapsed = time.monotonic() - start
+    events = []
+    for line in output.splitlines():
+        try:
+            events.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    completed = [event.get("item", {}) for event in events if event.get("type") == "item.completed"]
+    commands = [item.get("command", "") for item in completed if item.get("type") == "command_execution"]
+    usage = next((event["usage"] for event in reversed(events) if event.get("type") == "turn.completed"), {})
+    used_tool = any(str(args.binary) in command for command in commands)
+    return completed, {
+        "exit": status, "centrifuge_used": used_tool, "shell_calls": len(commands),
+        "input_tokens": usage.get("input_tokens"), "output_tokens": usage.get("output_tokens"),
+        "seconds": round(elapsed, 2),
+        "error": next((e.get("message") or e.get("error") for e in events if e.get("type") in {"error", "turn.failed"}), None),
+    }
+
+
 def run_case(args, case, mode, trial, target):
     prompt = BASE_PROMPT + "\n\n" + case["task"] + "\n\n"
     if mode == "assisted":
@@ -76,26 +108,7 @@ def run_case(args, case, mode, trial, target):
         )
     else:
         prompt += "Use standard local source-reading and search tools. The Centrifuge CLI is unavailable in this arm."
-    command = [
-        args.codex, "exec", "--json", "--ephemeral", "--ignore-user-config",
-        "--ignore-rules", "--no-read-memories", "--no-subagents", "--web-search",
-        "disabled", "--sandbox", "read-only", "--skip-git-repo-check",
-        "--model", args.model, "--effort", args.effort, "-",
-    ]
-    start = time.monotonic()
-    try:
-        proc = subprocess.run(command, cwd=target, input=prompt, text=True, capture_output=True, timeout=args.timeout)
-        output, status = proc.stdout, proc.returncode
-    except subprocess.TimeoutExpired as error:
-        output, status = (error.stdout or b"").decode(errors="replace"), 124
-    elapsed = time.monotonic() - start
-    events = []
-    for line in output.splitlines():
-        try:
-            events.append(json.loads(line))
-        except json.JSONDecodeError:
-            continue
-    completed = [event.get("item", {}) for event in events if event.get("type") == "item.completed"]
+    completed, metrics = execute_trial(args, target, prompt)
     messages = [item["text"] for item in completed if item.get("type") == "agent_message"]
     answer = None
     if messages:
@@ -103,16 +116,10 @@ def run_case(args, case, mode, trial, target):
             answer = json.loads(re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", messages[-1]))
         except json.JSONDecodeError:
             pass
-    commands = [item.get("command", "") for item in completed if item.get("type") == "command_execution"]
-    usage = next((event["usage"] for event in reversed(events) if event.get("type") == "turn.completed"), {})
-    used_tool = any(str(args.binary) in command for command in commands)
     return {
-        "case": case["id"], "trial": trial, "mode": mode, "exit": status,
-        "correct": status == 0 and is_correct(answer, case["checks"]),
-        "centrifuge_used": used_tool, "shell_calls": len(commands),
-        "input_tokens": usage.get("input_tokens"), "output_tokens": usage.get("output_tokens"),
-        "seconds": round(elapsed, 2), "answer": answer,
-        "error": next((e.get("message") or e.get("error") for e in events if e.get("type") in {"error", "turn.failed"}), None),
+        "case": case["id"], "trial": trial, "mode": mode, **metrics,
+        "correct": metrics["exit"] == 0 and is_correct(answer, case["checks"]),
+        "answer": answer,
     }
 
 
