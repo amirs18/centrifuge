@@ -29,36 +29,25 @@ blood build centrifuge_app.main --release -o centrifuge
 
 ### Run the CLI through Blood
 
-Install the CLI source into your Blood project. If your manifest sets a `caps` list, include `.Fs`, `.Env`, `.Stdio`, and `.Scheduler`.
+Install the CLI package inside a Blood project. If your manifest sets a `caps` list, include `.Fs`, `.Env`, `.Stdio`, and `.Scheduler`. The bundled runner uses `jq` to locate the packages Blood fetched.
 
 ```sh
-blood pkg add github:amirs18/centrifuge@v0.1.2 \
+blood pkg add github:amirs18/centrifuge@v0.1.3 \
   --path cmd --name centrifuge_cli --caps Fs,Env,Stdio,Scheduler
+
+cli="$(blood pkg info centrifuge_cli --json | jq -er '.cache_path')/bin/centrifuge"
+sh "$cli" health src
+sh "$cli" check src --format json
 ```
 
-Add this launcher as `src/centrifuge.blood`, or place it in your package's configured source directory. Blood 0.0.26 requires the consuming project to own this entry point and provide the worker pool.
-
-```blood
-namespace centrifuge_app
-
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    provide { std.tasks.PoolTasks } { centrifuge_cli.launch() }
-}
-```
-
-```sh
-blood run centrifuge_app.main -- health src
-blood run centrifuge_app.main -- check src --format json
-```
-
-Blood compiles and runs the CLI from the fetched package. To create a standalone executable from the same project, run `blood build centrifuge_app.main --release -o centrifuge`.
+Blood 0.0.26 requires an application entry point for CLI host capabilities. The runner creates that entry point in a temporary workspace each time it builds the CLI from the project's locked sources. Run it from the project root. Relative paths and exit codes work like the standalone CLI, and the runner leaves your project files untouched.
 
 ### Add the library to a Blood project
 
 Add the analysis library on its own when you want to call Centrifuge from Blood code.
 
 ```sh
-blood pkg add github:amirs18/centrifuge@v0.1.2 --path src --name centrifuge
+blood pkg add github:amirs18/centrifuge@v0.1.3 --path src --name centrifuge
 ```
 
 Parse and analyze source text inside your own program. These calls require no host capabilities.

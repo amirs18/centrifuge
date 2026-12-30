@@ -12,9 +12,14 @@ Package { name: "demo", src: "src", entry: "demo.main", caps: [.Fs, .Env, .Stdio
 MANIFEST
 cat > src/main.blood <<'BLOOD'
 namespace demo
-pub fn main() -> u8 { 0 }
+pub fn main() -> u8 {
+    let value: u8 = 2
+    if value > 1 {
+        return 0
+    }
+    1
+}
 BLOOD
-cp "$root/app/main.blood" src/centrifuge.blood
 
 if [ "$#" -eq 0 ]; then
     set -- "file://$root" --rev "$(git -C "$root" rev-parse HEAD)"
@@ -22,6 +27,16 @@ if [ "$#" -eq 0 ]; then
     export BLOOD_PKG_ALLOW_LOCAL=1
 fi
 blood pkg add "$@" --path cmd --name centrifuge_cli --caps Fs,Env,Stdio,Scheduler
-blood run centrifuge_app.main -- --version | grep -Fx 'centrifuge 0.1.2'
-blood run centrifuge_app.main -- health src --jobs 2 > report.txt
-grep -Eq 'Frontend errors[[:space:]]+0$' report.txt
+runner=$(blood pkg info centrifuge_cli --json | jq -er '.cache_path')/bin/centrifuge
+test -f "$runner"
+cp package.blood manifest.before
+cp package.lock lock.before
+sh "$runner" --version | grep -Fx 'centrifuge 0.1.3'
+sh "$runner" health src --jobs 2 --format json --output report.json
+jq -e '.totals.parse_errors == 0 and .files[0].path == "src/main.blood"' report.json
+result=0
+sh "$runner" audit src --fail-under 100 > gate.txt || result=$?
+test "$result" -eq 1
+cmp manifest.before package.blood
+cmp lock.before package.lock
+test "$(find src -type f | wc -l | tr -d ' ')" -eq 1

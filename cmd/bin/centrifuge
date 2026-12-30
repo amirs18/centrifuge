@@ -1,0 +1,48 @@
+#!/bin/sh
+# Build the CLI from a Blood project's locked packages and run it in place.
+set -eu
+
+package_path() {
+    blood pkg info "$1" --json |
+        jq -er 'select(.ok and .cached) | .cache_path | strings | select(length > 0)'
+}
+
+cli_dir=$(package_path centrifuge_cli) || {
+    printf '%s\n' 'centrifuge: the CLI package is missing from the cache. Run blood pkg fetch.' >&2
+    exit 2
+}
+core_dir=$(package_path centrifuge) || {
+    printf '%s\n' 'centrifuge: the analysis package is missing from the cache. Run blood pkg fetch.' >&2
+    exit 2
+}
+
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+cp -R "$cli_dir" "$scratch/cli"
+cp -R "$core_dir" "$scratch/core"
+mkdir "$scratch/app"
+
+cat > "$scratch/workspace.blood" <<'MANIFEST'
+Workspace { members: ["core", "cli", "app"], toolchain: "0.0.26" }
+MANIFEST
+cat > "$scratch/app/package.blood" <<'MANIFEST'
+Package {
+    name: "centrifuge_app"
+    entry: "centrifuge_app.main"
+    caps: [.Fs, .Env, .Stdio, .Scheduler]
+    deps: [Dep { name: "centrifuge_cli", caps: [.Fs, .Env, .Stdio, .Scheduler] }]
+}
+MANIFEST
+cat > "$scratch/app/main.blood" <<'BLOOD'
+namespace centrifuge_app
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    provide { std.tasks.PoolTasks } { centrifuge_cli.launch() }
+}
+BLOOD
+
+(cd "$scratch" && blood build centrifuge_app.main --release -o centrifuge >&2)
+"$scratch/centrifuge" "$@"
