@@ -3,8 +3,10 @@
 set -eu
 
 package_path() {
-    blood pkg info "$1" --json |
-        jq -er 'select(.ok and .cached) | .cache_path | strings | select(length > 0)'
+    info=$(blood pkg info "$1" --format=tty) || return 1
+    dir=$(printf '%s\n' "$info" | sed -n 's/^  cached: //p')
+    [ -n "$dir" ] && [ -f "$dir/package.blood" ] || return 1
+    printf '%s\n' "$dir"
 }
 
 cli_dir=$(package_path centrifuge_cli) || {

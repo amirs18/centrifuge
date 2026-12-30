@@ -27,13 +27,18 @@ if [ "$#" -eq 0 ]; then
     export BLOOD_PKG_ALLOW_LOCAL=1
 fi
 blood pkg add "$@" --path cmd --name centrifuge_cli --caps Fs,Env,Stdio,Scheduler
-runner=$(blood pkg info centrifuge_cli --json | jq -er '.cache_path')/bin/centrifuge
+runner=$(blood pkg info centrifuge_cli --format=tty | sed -n 's/^  cached: //p')/bin/centrifuge
+mkdir no-jq
+printf '#!/bin/sh\nprintf "jq must not be used by the package runner\\n" >&2\nexit 99\n' > no-jq/jq
+chmod +x no-jq/jq
+export PATH="$scratch/no-jq:$PATH"
 test -f "$runner"
 cp package.blood manifest.before
 cp package.lock lock.before
-sh "$runner" --version | grep -Fx 'centrifuge 0.1.3'
+sh "$runner" --version | grep -Fx 'centrifuge 0.1.4'
 sh "$runner" health src --jobs 2 --format json --output report.json
-jq -e '.totals.parse_errors == 0 and .files[0].path == "src/main.blood"' report.json
+grep -Fq '"parse_errors":0' report.json
+grep -Fq '"path":"src/main.blood"' report.json
 result=0
 sh "$runner" audit src --fail-under 100 > gate.txt || result=$?
 test "$result" -eq 1

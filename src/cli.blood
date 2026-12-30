@@ -22,7 +22,7 @@ pub struct Options {
 }
 
 pub fn help() -> str {
-    let text: str = "Centrifuge 0.1.3\n\nUsage: centrifuge [check|health|dupes|reuse|complexity|dead-code|architecture|graph|audit|init] [PATH] [OPTIONS]\n\n"
+    let text: str = "Centrifuge 0.1.4\n\nUsage: centrifuge [check|health|dupes|reuse|complexity|dead-code|architecture|graph|audit|init] [PATH] [OPTIONS]\n\n"
     text.push("  --path PATH             Analyze a directory or .blood file (default .)\n")
     text.push("  --format FORMAT         text, json, sarif, or mermaid/dot for graph\n")
     text.push("  --baseline PATH         Compare against a previous JSON check report\n")

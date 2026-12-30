@@ -29,13 +29,13 @@ blood build centrifuge_app.main --release -o centrifuge
 
 ### Run the CLI through Blood
 
-Install the CLI package inside a Blood project. If your manifest sets a `caps` list, include `.Fs`, `.Env`, `.Stdio`, and `.Scheduler`. The bundled runner uses `jq` to locate the packages Blood fetched.
+Install the CLI package inside a Blood project. If your manifest sets a `caps` list, include `.Fs`, `.Env`, `.Stdio`, and `.Scheduler`.
 
 ```sh
-blood pkg add github:amirs18/centrifuge@v0.1.3 \
+blood pkg add github:amirs18/centrifuge@v0.1.4 \
   --path cmd --name centrifuge_cli --caps Fs,Env,Stdio,Scheduler
 
-cli="$(blood pkg info centrifuge_cli --json | jq -er '.cache_path')/bin/centrifuge"
+cli="$(blood pkg info centrifuge_cli --format=tty | sed -n 's/^  cached: //p')/bin/centrifuge"
 sh "$cli" health src
 sh "$cli" check src --format json
 ```
@@ -47,7 +47,7 @@ Blood 0.0.26 requires an application entry point for CLI host capabilities. The 
 Add the analysis library on its own when you want to call Centrifuge from Blood code.
 
 ```sh
-blood pkg add github:amirs18/centrifuge@v0.1.3 --path src --name centrifuge
+blood pkg add github:amirs18/centrifuge@v0.1.4 --path src --name centrifuge
 ```
 
 Parse and analyze source text inside your own program. These calls require no host capabilities.
@@ -84,17 +84,15 @@ The default command is `check`. Commands accept directories or individual `.bloo
 
 ## Use it with a coding agent
 
-Give the agent a small, actionable slice of the report. This demo uses a fixture in this repository and returns one clone family with exact source locations.
+Generate a JSON report for the agent. The fixture below produces one clone family with source locations.
 
 ```sh
-./centrifuge dupes fixtures/clones --min-tokens 15 --format json |
-  jq '.clone_families[0] | {kind, token_count, occurrences: [.occurrences[] |
-      {path, line: .span.start.line}]}'
+./centrifuge dupes fixtures/clones --min-tokens 15 --format json --output clones.json
 ```
 
-> Review the clone family from Centrifuge. Read each occurrence, explain which behavior must remain configurable, and extract a shared helper only if the callers can keep their existing behavior. Run the native tests and compare the clone report before and after the change.
+> Read `clone_families` in `clones.json`. Inspect each occurrence in the source and identify which behavior must remain configurable. Extract a shared helper only if the callers can keep their existing behavior. Run the native tests and compare the clone report before and after.
 
-For an impact review, run `centrifuge reuse src --format json`. Join `graph.calls` to `symbols` by ID, then have the agent verify the named call sites before changing a function signature. The [agent benchmark](benchmarks/agents/README.md#example-agent-lookup) shows the full `jq` query on Vein.
+For an impact review, run `centrifuge reuse src --format json`. Ask the agent to join `graph.calls` to `symbols` by ID and verify the named call sites before changing a function signature. The [agent benchmark](benchmarks/agents/README.md#example-agent-lookup) demonstrates this on Vein.
 
 ## Configuration and CI
 
