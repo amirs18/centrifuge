@@ -46,14 +46,14 @@ cat > "$scratch/app/package.blood" <<'MANIFEST'
 Package {
     name: "centrifuge_app"
     entry: "centrifuge_app.main"
-    caps: [.Fs, .Env, .Stdio, .Scheduler]
-    deps: [Dep { name: "centrifuge_cli", caps: [.Fs, .Env, .Stdio, .Scheduler] }]
+    caps: [.Fs, .Env, .Process, .Stdio, .Scheduler]
+    deps: [Dep { name: "centrifuge_cli", caps: [.Fs, .Env, .Process, .Stdio, .Scheduler] }]
 }
 MANIFEST
 cat > "$scratch/app/main.blood" <<'BLOOD'
 namespace centrifuge_app
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     provide { std.tasks.PoolTasks } { centrifuge_cli.launch() }
 }
 BLOOD

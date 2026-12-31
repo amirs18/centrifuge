@@ -28,12 +28,12 @@ main() {
 Package {
     name: "centrifuge_install"
     toolchain: "0.0.26"
-    caps: [.Fs, .Env, .Stdio, .Scheduler]
+    caps: [.Fs, .Env, .Process, .Stdio, .Scheduler]
 }
 MANIFEST
 
-    blood pkg add github:amirs18/centrifuge@v0.1.6 \
-        --path cmd --name centrifuge_cli --caps Fs,Env,Stdio,Scheduler
+    blood pkg add github:amirs18/centrifuge@v0.1.7 \
+        --path cmd --name centrifuge_cli --caps Fs,Env,Process,Stdio,Scheduler
 
     cli_dir=$(blood pkg info centrifuge_cli --format=tty | sed -n 's/^  cached: //p')
     if [ -z "$cli_dir" ] || [ ! -f "$cli_dir/bin/centrifuge" ]; then

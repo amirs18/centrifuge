@@ -22,7 +22,7 @@
 With Blood on your `PATH`, install Centrifuge from any directory.
 
 ```sh
-curl -fsSL https://github.com/amirs18/centrifuge/releases/download/v0.1.6/install.sh | sh
+curl -fsSL https://github.com/amirs18/centrifuge/releases/download/v0.1.7/install.sh | sh
 ```
 
 The installer fetches the pinned Blood package, builds it locally, and installs `centrifuge` into `~/.local/bin`. If that directory is already on your `PATH`, run `centrifuge --help` immediately. Otherwise add it once with `export PATH="$HOME/.local/bin:$PATH"`. To choose a different install directory, replace `| sh` with `| sh -s -- /path/to/bin`. [Installer source](scripts/install.sh)
@@ -39,11 +39,11 @@ blood build centrifuge_app.main --release -o centrifuge
 
 ### Install the CLI from a Blood package
 
-Install the CLI package inside a Blood project. If your manifest sets a `caps` list, include `.Fs`, `.Env`, `.Stdio`, and `.Scheduler`.
+Install the CLI package inside a Blood project. If your manifest sets a `caps` list, include `.Fs`, `.Env`, `.Process`, `.Stdio`, and `.Scheduler`.
 
 ```sh
-blood pkg add github:amirs18/centrifuge@v0.1.6 \
-  --path cmd --name centrifuge_cli --caps Fs,Env,Stdio,Scheduler
+blood pkg add github:amirs18/centrifuge@v0.1.7 \
+  --path cmd --name centrifuge_cli --caps Fs,Env,Process,Stdio,Scheduler
 
 cli="$(blood pkg info centrifuge_cli --format=tty | sed -n 's/^  cached: //p')/bin/centrifuge"
 sh "$cli" --install-to "$HOME/.local/bin"
@@ -60,7 +60,7 @@ Blood 0.0.26 adds the package to your project. The one-time runner step builds t
 Add the analysis library on its own when you want to call Centrifuge from Blood code.
 
 ```sh
-blood pkg add github:amirs18/centrifuge@v0.1.6 --path src --name centrifuge
+blood pkg add github:amirs18/centrifuge@v0.1.7 --path src --name centrifuge
 ```
 
 Parse and analyze source text inside your own program. These calls require no host capabilities.
@@ -79,8 +79,9 @@ pub fn main() -> u8 {
 ## Quick start
 
 ```sh
+./centrifuge src
 ./centrifuge health src
-./centrifuge dupes src --min-tokens 30
+./centrifuge duplication src --min-tokens 30
 ./centrifuge reuse src
 ./centrifuge graph src --format mermaid --output dependencies.mmd
 ```
@@ -90,10 +91,13 @@ pub fn main() -> u8 {
 | Find functions that could be simplified | `centrifuge complexity src` |
 | Review unused private definitions | `centrifuge dead-code src` |
 | Review namespace cycles and boundaries | `centrifuge architecture src` |
-| Send findings to your CI tooling | `centrifuge check src --format sarif --output findings.sarif` |
+| Send findings to your CI tooling | `centrifuge check src --format sarif -o findings.sarif` |
+| Audit files changed on your branch | `centrifuge audit src --changed-since origin/main` |
 | Fail CI below a health score | `centrifuge audit src --fail-under 80` |
 
-The default command is `check`. Commands accept directories or individual `.blood` files. Repeat `--exclude` for root-relative paths or basenames. Exit codes are **0** for success, **1** for a failed gate, and **2** for execution or frontend errors. The structural frontend provides analysis metrics. Use `blood check` to validate language correctness.
+Omit the command for a combined text report with sections for dead code, duplication, and complexity. The default analysis is `check`. Use either `duplication` or `dupes`, `--format human` or `--format text`, and `-o`, `--output-file`, or `--output`.
+
+Commands accept directories or individual `.blood` files. Repeat `--exclude` for root-relative paths or basenames. Exit codes are **0** for success, **1** for a failed gate, and **2** for execution or frontend errors. The structural frontend provides analysis metrics. Use `blood check` to validate language correctness.
 
 ## Use it with a coding agent
 
@@ -140,6 +144,8 @@ Use `--baseline report.json` with `check`, `health`, or `audit` to get health an
 ./centrifuge audit src --baseline baseline.json --format sarif --output results.sarif
 ./centrifuge check src --jobs 4 --cache .centrifuge-cache --verbose
 ```
+
+`audit --changed-since REF` requires Git. It uses the merge base of `REF` and `HEAD` and includes committed, staged, unstaged, and untracked changes that pass source discovery. It analyzes the selected project for cross-file context and shows findings located in changed files, clone groups with a changed occurrence, and any frontend errors. Per-function complexity gates check changed files. Project health, duplication percentage, cycle gates, and saved baselines use the full selected scope. An audit with no changed Blood files exits successfully.
 
 SARIF reports follow [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html). Parallel workers preserve source order. The opt-in frontend cache is local, stores source text, and reuses parsed files by verified content. Use a trusted directory. See [benchmarks](benchmarks/README.md) for measured costs and hardware.
 

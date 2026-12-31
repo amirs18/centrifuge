@@ -11,9 +11,18 @@ diff -u tests/health.golden.txt "$tmp/health.txt"
 diff -u tests/check.golden.json "$tmp/report.json"
 "$bin" check fixtures/clean --format json > "$tmp/stdout.json"
 cmp "$tmp/report.json" "$tmp/stdout.json"
+"$bin" fixtures/clean --format json -o "$tmp/bare.json"
+cmp "$tmp/report.json" "$tmp/bare.json"
 
 "$bin" dupes fixtures/clones --min-tokens 15 > "$tmp/dupes.txt"
 grep -Eq 'normalized, 19 tokens, 3 occurrences' "$tmp/dupes.txt"
+"$bin" duplication fixtures/clones --min-tokens 15 --format human --output-file "$tmp/duplication.txt"
+cmp "$tmp/dupes.txt" "$tmp/duplication.txt"
+"$bin" fixtures/clones --min-tokens 15 > "$tmp/combined.txt"
+grep -Fxq '── Dead Code ──' "$tmp/combined.txt"
+grep -Fxq '── Duplication ──' "$tmp/combined.txt"
+grep -Fxq '── Complexity ──' "$tmp/combined.txt"
+grep -Fq '[medium CF201]' "$tmp/combined.txt"
 "$bin" dupes fixtures/clones --min-tokens 15 --exclude second.blood > "$tmp/excluded.txt"
 grep -Eq 'exact, 19 tokens, 2 occurrences' "$tmp/excluded.txt"
 
@@ -87,6 +96,43 @@ grep -Eq '"new_cycles":\[\["sample.cycle","sample.other"\]\]' "$tmp/regressed.js
 "$bin" check fixtures/clones --min-tokens 15 --format sarif > "$tmp/dupes.sarif"
 grep -Eq '"version":"2.1.0"' "$tmp/dupes.sarif"
 grep -Eq '"ruleId":"CF201"' "$tmp/dupes.sarif"
+
+git_project="$tmp/git project"
+mkdir -p "$git_project/src"
+cp fixtures/clones/*.blood "$git_project/src/"
+cat > "$git_project/src/untouched.blood" <<'SOURCE'
+namespace sample.untouched
+priv fn unused() -> u64 { 1 }
+SOURCE
+printf '%s\n' 'ignored.blood' > "$git_project/.gitignore"
+git -C "$git_project" init -q
+git -C "$git_project" add .
+git -C "$git_project" -c user.name=Centrifuge -c user.email=test@example.invalid commit -qm base
+"$bin" audit "$git_project/src" --changed-since HEAD --fail-under 100 > "$tmp/no-changes.txt"
+grep -Eq '^Changed Blood files +0$' "$tmp/no-changes.txt"
+printf '\n// changed\n' >> "$git_project/src/third.blood"
+git -C "$git_project" add src/third.blood
+cp fixtures/clean/simple.blood "$git_project/src/new file.blood"
+cp fixtures/clean/simple.blood "$git_project/src/ignored.blood"
+"$bin" audit "$git_project/src/" --changed-since HEAD --min-tokens 15 > "$tmp/changed.txt"
+grep -Eq '^Changed Blood files +2$' "$tmp/changed.txt"
+grep -Eq 'third.blood:.*\[medium CF201\] 3 occurrences' "$tmp/changed.txt"
+if grep -Fq '[low CF301]' "$tmp/changed.txt"; then
+    printf '%s\n' 'Audit reported an unused function from an unchanged file' >&2
+    exit 1
+fi
+"$bin" audit "$git_project/src/new file.blood" --changed-since HEAD --quiet > "$tmp/changed-file.txt"
+grep -Eq '^Changed Blood files +1$' "$tmp/changed-file.txt"
+"$bin" audit "$git_project/src" --changed-since HEAD --exclude third.blood --exclude 'new file.blood' > "$tmp/excluded-changes.txt"
+grep -Eq '^Changed Blood files +0$' "$tmp/excluded-changes.txt"
+status=0
+"$bin" audit "$git_project/src" --changed-since no-such-ref > /dev/null 2> "$tmp/ref.err" || status=$?
+test "$status" -eq 2
+grep -Fq 'Git rev-parse failed' "$tmp/ref.err"
+status=0
+"$bin" check "$git_project/src" --changed-since HEAD > /dev/null 2> "$tmp/scope.err" || status=$?
+test "$status" -eq 2
+grep -Fq -- '--changed-since requires the audit command' "$tmp/scope.err"
 
 "$bin" check src --quiet > "$tmp/self.txt"
 grep -Eq 'Frontend errors[[:space:]]+0$' "$tmp/self.txt"

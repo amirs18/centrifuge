@@ -496,14 +496,25 @@ priv fn module_reports(names: Vec<str>, aggregates: Vec<Aggregate>, architecture
     modules
 }
 
-priv fn diagnose_clones(families: Vec<centrifuge.duplication.Family>, minimum: str, mut diagnostics: Vec<Diagnostic>) {
+priv fn finding_location(occurrences: Vec<centrifuge.duplication.Occurrence>, changed: Option<Set<str>>) -> u64 {
+    if changed is .Some(paths) {
+        for i in 0..occurrences.len() {
+            if paths.contains(occurrences[i].path) { return i }
+        }
+    }
+    0
+}
+
+priv fn diagnose_clones(families: Vec<centrifuge.duplication.Family>, minimum: str, mut diagnostics: Vec<Diagnostic>,
+    changed: Option<Set<str>> = .None) {
     for family in families {
         let first = family.occurrences[0]
+        let location = family.occurrences[finding_location(family.occurrences, changed)]
         push(mut diagnostics, Diagnostic {
             id: "CF201:${first.path}:${first.span.start.byte}:${family.token_count}",
             rule_id: "CF201", severity: "medium", priority: family.estimated_removable_lines,
             confidence: if family.kind == "exact" { "high" } else { "medium" },
-            path: first.path.clone(), span: centrifuge.frontend.copy_span(first.span),
+            path: location.path.clone(), span: centrifuge.frontend.copy_span(location.span),
             explanation: "${family.occurrence_count} occurrences of a ${family.token_count}-token sequence",
             remediation: "Check that the occurrences share a contract before extracting a common function or module.",
             evidence: "${family.kind} matching; see clone family locations",
@@ -512,13 +523,15 @@ priv fn diagnose_clones(families: Vec<centrifuge.duplication.Family>, minimum: s
     }
 }
 
-priv fn diagnose_shapes(families: Vec<centrifuge.duplication.Similarity>, minimum: str, mut diagnostics: Vec<Diagnostic>) {
+priv fn diagnose_shapes(families: Vec<centrifuge.duplication.Similarity>, minimum: str, mut diagnostics: Vec<Diagnostic>,
+    changed: Option<Set<str>> = .None) {
     for family in families {
         let first = family.functions[0]
+        let location = family.functions[finding_location(family.functions, changed)]
         push(mut diagnostics, Diagnostic {
             id: "CF202:${first.path}:${first.span.start.byte}:${family.tokens}",
             rule_id: "CF202", severity: "info", priority: family.tokens, confidence: "low",
-            path: first.path.clone(), span: centrifuge.frontend.copy_span(first.span),
+            path: location.path.clone(), span: centrifuge.frontend.copy_span(location.span),
             explanation: "${family.functions.len()} functions share a token structure with different identifier relationships",
             remediation: "Compare the callers and contracts before considering a shared implementation.",
             evidence: "${family.tokens} body tokens with matching statement and operator structure",
@@ -567,4 +580,15 @@ pub fn run(files: Vec<centrifuge.frontend.File>, scope: str, min_tokens: u64, mi
         unused_private_functions: resolved.unused_private.len(),
         single_use_private_functions: resolved.single_use.len(),
     }
+}
+
+pub fn focus_audit(mut report: Report, changed: Set<str>, min_severity: str) {
+    report.diagnostics.retain({ d => d.rule_id == "CF001" ||
+        (d.rule_id != "CF201" && d.rule_id != "CF202" && changed.contains(d.path)) })
+    report.clone_families.retain({ family => family.occurrences.any({ item => changed.contains(item.path) }) })
+    report.structural_similarities.retain({ family => family.functions.any({ item => changed.contains(item.path) }) })
+    let scope = Option.Some(changed.clone())
+    diagnose_clones(report.clone_families, min_severity, mut report.diagnostics, scope)
+    diagnose_shapes(report.structural_similarities, min_severity, mut report.diagnostics, scope)
+    report.diagnostics.sort_by(diagnostic_order)
 }

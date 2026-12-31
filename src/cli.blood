@@ -9,6 +9,7 @@ pub struct Options {
     pub output: str = "",
     pub config: str = "",
     pub baseline: str = "",
+    pub changed_since: str = "",
     pub cache: str = "",
     pub exclusions: Vec<str> = [],
     pub min_tokens: u64 = 30,
@@ -19,20 +20,26 @@ pub struct Options {
     pub verbose: bool = false,
     pub help: bool = false,
     pub version: bool = false,
+    pub combined_text: bool = false,
 }
 
 pub fn help() -> str {
     let text = """
-    Centrifuge 0.1.6
+    Centrifuge 0.1.7
 
-    Usage: centrifuge [check|health|dupes|reuse|complexity|dead-code|architecture|graph|audit|init] [PATH] [OPTIONS]
+    Usage: centrifuge [COMMAND] [PATH] [OPTIONS]
+
+    Commands: check, health, duplication (dupes), reuse, complexity,
+              dead-code, architecture, graph, audit, init
+    Omit the command for a combined report.
 
       --path PATH             Analyze a directory or .blood file (default .)
-      --format FORMAT         text, json, sarif, or mermaid/dot for graph
+      --format FORMAT         human (text), json, sarif, or mermaid/dot for graph
       --baseline PATH         Compare against a previous JSON check report
+      --changed-since REF     Focus audit findings on files changed since a Git ref
       --cache DIR             Reuse parsed files from this local cache
       --config PATH           Read configuration from this file
-      --output PATH           Write the report to a file
+      -o, --output-file PATH  Write the report to a file (also --output)
       --exclude PATH          Exclude a root-relative path or basename (repeatable)
       --min-severity LEVEL    Filter findings by info, low, medium, or high
       --jobs N                Parallel frontend workers (1–64, default 1)
@@ -49,7 +56,7 @@ pub fn help() -> str {
 
 priv fn command(arg: str) -> bool {
     match arg {
-        "check" | "health" | "dupes" | "complexity" | "audit" |
+        "check" | "health" | "duplication" | "dupes" | "complexity" | "audit" |
         "reuse" | "dead-code" | "architecture" | "graph" | "init" => true,
         _ => false,
     }
@@ -57,7 +64,7 @@ priv fn command(arg: str) -> bool {
 
 priv fn value_flag(arg: str) -> bool {
     match arg {
-        "--path" | "--format" | "--output" | "--exclude" | "--min-severity" |
+        "--path" | "--format" | "-o" | "--output-file" | "--output" | "--changed-since" | "--exclude" | "--min-severity" |
         "--min-tokens" | "--fail-under" | "--config" | "--baseline" | "--cache" | "--jobs" => true,
         _ => false,
     }
@@ -84,12 +91,14 @@ priv fn number(flag: str, value: str, lo: u64, hi: u64) -> u64 fails { Error } {
 priv fn read_flag(mut opts: Options, flag: str, value: str) fails { Error } {
     match flag {
         "--format" => {
-            if !supported_format(value) { fail Error { message: "Unsupported report format: $value" } }
-            opts.format = value.clone()
+            let format = if value == "human" { "text" } else { value.clone() }
+            if !supported_format(format) { fail Error { message: "Unsupported report format: $value" } }
+            opts.format = format
         }
-        "--output" => { opts.output = value.clone() }
+        "-o" | "--output-file" | "--output" => { opts.output = value.clone() }
         "--config" => { opts.config = value.clone() }
         "--baseline" => { opts.baseline = value.clone() }
+        "--changed-since" => { opts.changed_since = value.clone() }
         "--cache" => { opts.cache = value.clone() }
         "--exclude" => { opts.exclusions.push(value.clone()) }
         "--min-severity" => {
@@ -116,7 +125,7 @@ priv fn set_path(mut opts: Options, mut state: Arguments, path: str) {
 
 priv fn positional(mut opts: Options, mut state: Arguments, arg: str) fails { Error } {
     if !state.positional_only && !state.has_command && !state.has_path && command(arg) {
-        opts.command = arg.clone()
+        opts.command = if arg == "duplication" { "dupes" } else { arg.clone() }
         state.has_command = true
     } else if !state.has_path && arg != "" {
         set_path(mut opts, mut state, arg)
@@ -159,6 +168,9 @@ priv fn validate(opts: Options) fails { Error } {
     if opts.baseline != "" && !centrifuge.scan_scope.project(opts.command) {
         fail Error { message: "Baselines require check, health, or audit" }
     }
+    if opts.changed_since != "" && opts.command != "audit" {
+        fail Error { message: "--changed-since requires the audit command" }
+    }
 }
 
 priv fn consume_value(mut opts: Options, mut state: Arguments, flag: str, value: str) fails { Error } {
@@ -183,6 +195,7 @@ pub fn parse(args: Vec<str>) -> Options fails { Error } {
         } else { switch(mut opts, mut state, arg)? }
         i += 1
     }
+    opts.combined_text = !state.has_command
     validate(opts)?
     opts
 }

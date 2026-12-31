@@ -9,4 +9,4 @@ cd "$scratch"
 sh "$root/scripts/install.sh" "bin with spaces"
 test ! -e package.blood
 test ! -e package.lock
-PATH="$scratch/bin with spaces" centrifuge --version | grep -Fx 'centrifuge 0.1.6'
+PATH="$scratch/bin with spaces" centrifuge --version | grep -Fx 'centrifuge 0.1.7'

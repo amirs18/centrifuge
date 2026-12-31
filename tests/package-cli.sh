@@ -8,7 +8,7 @@ cd "$scratch"
 
 mkdir src
 cat > package.blood <<'MANIFEST'
-Package { name: "demo", src: "src", entry: "demo.main", caps: [.Fs, .Env, .Stdio, .Scheduler] }
+Package { name: "demo", src: "src", entry: "demo.main", caps: [.Fs, .Env, .Process, .Stdio, .Scheduler] }
 MANIFEST
 cat > src/main.blood <<'BLOOD'
 namespace demo
@@ -26,7 +26,7 @@ if [ "$#" -eq 0 ]; then
     # The CLI's sibling dependency resolves to the same local fixture repository.
     export BLOOD_PKG_ALLOW_LOCAL=1
 fi
-blood pkg add "$@" --path cmd --name centrifuge_cli --caps Fs,Env,Stdio,Scheduler
+blood pkg add "$@" --path cmd --name centrifuge_cli --caps Fs,Env,Process,Stdio,Scheduler
 runner=$(blood pkg info centrifuge_cli --format=tty | sed -n 's/^  cached: //p')/bin/centrifuge
 mkdir no-jq
 printf '#!/bin/sh\nprintf "jq must not be used by the package runner\\n" >&2\nexit 99\n' > no-jq/jq
@@ -35,7 +35,7 @@ export PATH="$scratch/no-jq:$PATH"
 test -f "$runner"
 cp package.blood manifest.before
 cp package.lock lock.before
-sh "$runner" --version | grep -Fx 'centrifuge 0.1.6'
+sh "$runner" --version | grep -Fx 'centrifuge 0.1.7'
 sh "$runner" health src --jobs 2 --format json --output report.json
 grep -Fq '"parse_errors":0' report.json
 grep -Fq '"path":"src/main.blood"' report.json
@@ -51,6 +51,6 @@ mkdir outside-project
 (
     cd outside-project
     PATH="$scratch/bin with spaces" centrifuge --version
-) | grep -Fx 'centrifuge 0.1.6'
+) | grep -Fx 'centrifuge 0.1.7'
 cmp manifest.before package.blood
 cmp lock.before package.lock

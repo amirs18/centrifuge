@@ -40,7 +40,7 @@ priv fn read_files(paths: Vec<str>, directory: str, jobs: u64) -> Batch needs { 
     Batch { files, cache }
 }
 
-priv fn run(opts: centrifuge.cli.Options) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks }
+priv fn run(opts: centrifuge.cli.Options) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
     fails { centrifuge_cli.workspace.Error, centrifuge.config.Error, centrifuge.baseline.Error, std.sys.IoError } {
     if opts.command == "init" {
         let target = if opts.config != "" { opts.config.clone() } else { std.path.join(opts.path, "centrifuge.json") }
@@ -65,10 +65,15 @@ priv fn run(opts: centrifuge.cli.Options) -> u8 needs { std.sys.Fs, std.sys.Stdi
     } else {
         .Some(centrifuge_cli.io.read_baseline(opts.baseline, opts.min_tokens)?)
     }
-    let paths = centrifuge_cli.workspace.discover(opts.path, opts.exclusions)?
-    if paths.len() == 0 {
+    let discovered = centrifuge_cli.workspace.discover(opts.path, opts.exclusions)?
+    let changed: Option<Set<str>> = if opts.changed_since == "" { .None } else {
+        .Some(centrifuge_cli.workspace.changed_paths(opts.path, discovered, opts.changed_since)?)
+    }
+    let no_changes = changed is .Some(files) && files.is_empty()
+    if discovered.len() == 0 && changed is .None {
         fail centrifuge_cli.workspace.Error { message: "No Blood source files found under ${opts.path}" }
     }
+    let paths = if no_changes { [] } else { discovered }
     if opts.verbose { std.sys.Stdio.eprintln("Analyzing ${paths.len()} Blood source files under ${opts.path}") }
     let prepared = centrifuge_cli.cache.prepare(opts.cache)?
     let batch = read_files(paths, prepared.directory, opts.jobs)?
@@ -77,9 +82,12 @@ priv fn run(opts: centrifuge.cli.Options) -> u8 needs { std.sys.Fs, std.sys.Stdi
         std.sys.Stdio.eprintln("Frontend cache: ${cache.hits} hits, ${cache.misses} misses, ${cache.write_errors} write errors")
     }
     let report = centrifuge.analysis.run(batch.files, opts.command, opts.min_tokens, opts.min_severity, settings)
-    if baseline is .Some(before) && report.totals.parse_errors == 0 {
+    if baseline is .Some(before) && !no_changes && report.totals.parse_errors == 0 {
         report.comparison = .Some(centrifuge.baseline.compare(before, report.health.overall,
             report.totals.duplication_percent, report.diagnostics, report.architecture.cycles))
+    }
+    if changed is .Some(files) {
+        centrifuge.analysis.focus_audit(mut report, files, opts.min_severity)
     }
     let result = if opts.command == "graph" {
         centrifuge.reporters.graph(report.graph, opts.format)
@@ -88,10 +96,12 @@ priv fn run(opts: centrifuge.cli.Options) -> u8 needs { std.sys.Fs, std.sys.Stdi
     } else if opts.format == "sarif" {
         centrifuge.sarif.encode(report.diagnostics)
     } else {
-        centrifuge.reporters.text(report, opts.quiet)
+        let body = centrifuge.reporters.text(report, opts.quiet, opts.combined_text)
+        if changed is .Some(files) { "Changed Blood files      ${files.len()}\n\n$body" } else { body }
     }
     if opts.output == "" { std.sys.Stdio.write_out(result)? }
     else { std.sys.Fs.write_atomic(opts.output, result)? }
+    if no_changes { return 0 }
     if report.totals.parse_errors > 0 { return 2 }
     let minimum = if opts.fail_under is .Some(value) { Option.Some(value) } else { settings.min_health }
     if minimum is .Some(score) && !(report.health.overall is .Some(_)) {
@@ -102,13 +112,13 @@ priv fn run(opts: centrifuge.cli.Options) -> u8 needs { std.sys.Fs, std.sys.Stdi
         std.sys.Stdio.eprintln("Regression gate requires health scores for both analyses")
         return 2
     }
-    let violations = gate_violations(report, settings, minimum)
+    let violations = gate_violations(report, settings, minimum, changed)
     for message in violations { std.sys.Stdio.eprintln(message) }
     if violations.len() > 0 { 1 } else { 0 }
 }
 
 priv fn gate_violations(report: centrifuge.analysis.Report, settings: centrifuge.config.Settings,
-    minimum: Option<u64>) -> Vec<str> {
+    minimum: Option<u64>, changed: Option<Set<str>>) -> Vec<str> {
     let messages: Vec<str> = []
     if minimum is .Some(score) && report.health.overall is .Some(actual) && actual < score {
         messages.push("Health gate failed: $actual < $score")
@@ -118,6 +128,7 @@ priv fn gate_violations(report: centrifuge.analysis.Report, settings: centrifuge
     }
     if settings.max_function_complexity is .Some(max) {
         for file in report.files {
+            if changed is .Some(paths) && !paths.contains(file.path) { continue }
             for fun in file.functions {
                 if fun.metrics.cyclomatic > max {
                     messages.push("Complexity gate failed: ${file.path}:${fun.span.start.line} ${fun.name}, ${fun.metrics.cyclomatic} > $max")
@@ -142,13 +153,13 @@ priv fn gate_violations(report: centrifuge.analysis.Report, settings: centrifuge
     messages
 }
 
-pub fn launch() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+pub fn launch() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
     let args: Vec<str> = []
     while std.sys.Env.arg(args.len()) is .Some(arg) { args.push(arg) }
     try {
         let opts = centrifuge.cli.parse(args)?
         if opts.help { std.sys.Stdio.write_out(centrifuge.cli.help())?; return 0 }
-        if opts.version { std.sys.Stdio.write_out("centrifuge 0.1.6\n")?; return 0 }
+        if opts.version { std.sys.Stdio.write_out("centrifuge 0.1.7\n")?; return 0 }
         run(opts)?
     } catch {
         centrifuge.cli.Error { message } => { std.sys.Stdio.eprintln("centrifuge: $message"); 2 }

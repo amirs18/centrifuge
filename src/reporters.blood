@@ -61,17 +61,34 @@ priv fn show_comparison(comparison: centrifuge.baseline.Comparison, mut out: str
     out.push("Resolved diagnostics    ${comparison.removed_diagnostics.len()}\n")
 }
 
-priv fn show_findings(diagnostics: Vec<centrifuge.analysis.Diagnostic>, mut out: str) {
-    if diagnostics.len() == 0 { return }
-    out.push("\nFindings\n")
-    let shown = std.num.min(diagnostics.len(), 20)
-    for i in 0..shown {
-        let d = diagnostics[i]
-        out.push("\n${d.path}:${d.span.start.line}:${d.span.start.column} [${d.severity} ${d.rule_id}] ${d.explanation}\n")
-        out.push("  ${d.remediation}\n  ${d.estimated_impact}\n")
+priv fn finding_section(rule: str) -> str {
+    if std.text.starts_with(rule, "CF3") { "Dead Code" }
+    else if std.text.starts_with(rule, "CF2") { "Duplication" }
+    else if rule == "CF101" || rule == "CF501" { "Complexity" }
+    else { "Other Findings" }
+}
+
+priv fn show_findings(diagnostics: Vec<centrifuge.analysis.Diagnostic>, mut out: str, section: str = "") {
+    let count: u64 = 0
+    let details = ""
+    for d in diagnostics {
+        if section != "" && finding_section(d.rule_id) != section { continue }
+        count += 1
+        if count > 20 { continue }
+        details.push("\n${d.path}:${d.span.start.line}:${d.span.start.column} [${d.severity} ${d.rule_id}] ${d.explanation}\n")
+        details.push("  ${d.remediation}\n  ${d.estimated_impact}\n")
     }
-    if shown < diagnostics.len() {
-        out.push("\n${diagnostics.len() - shown} additional findings are available in JSON or SARIF.\n")
+    if section == "" {
+        if count == 0 { return }
+        out.push("\nFindings\n")
+    } else {
+        if count == 0 && section == "Other Findings" { return }
+        out.push("\n── $section ──\n")
+        if count == 0 { out.push("  No findings.\n") }
+    }
+    out.push(details)
+    if count > 20 {
+        out.push("\n${count - 20} additional findings are available in JSON or SARIF.\n")
     }
 }
 
@@ -120,11 +137,15 @@ priv fn show_dupes(report: centrifuge.analysis.Report, mut out: str) {
     }
 }
 
-pub fn text(report: centrifuge.analysis.Report, quiet: bool) -> str {
+pub fn text(report: centrifuge.analysis.Report, quiet: bool, combined: bool = false) -> str {
     let out = "${summary(report.health)}\n\n${counters(report)}\n"
     if report.comparison is .Some(comparison) { show_comparison(comparison, mut out) }
     if quiet { return out }
-    show_findings(report.diagnostics, mut out)
+    if combined {
+        for section in ["Dead Code", "Duplication", "Complexity", "Other Findings"] {
+            show_findings(report.diagnostics, mut out, section)
+        }
+    } else { show_findings(report.diagnostics, mut out) }
     match report.scope {
         "complexity" => show_complexity(report, mut out),
         "reuse" => show_reuse(report, mut out),

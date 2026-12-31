@@ -60,6 +60,44 @@ pub fn discover(path: str, exclusions: Vec<str>) -> Vec<str> needs { std.sys.Fs 
     result
 }
 
+priv fn git(directory: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Error } {
+    let cmd = std.sys.command("git")
+    std.sys.in_dir(mut cmd, directory)
+    cmd.args = args.clone()
+    let output = try { std.sys.Process.run_status(cmd)? } catch {
+        std.sys.IoError { .. } => fail Error { message: "Cannot run Git in $directory for --changed-since" }
+    }
+    if output.status is .Code { code } && code == 0 { return output.stdout }
+    let detail = std.text.trim(output.stderr)
+    fail Error { message: "Git ${args[0]} failed in $directory for --changed-since: $detail" }
+}
+
+pub fn changed_paths(path: str, paths: Vec<str>, reference: str) -> Set<str>
+    needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
+    let is_file = std.sys.Fs.lstat(path)?.kind is .File
+    let root = if is_file { std.path.parent(path) ?? "." } else { path.clone() }
+    let leaf = if is_file { std.path.file_name(path) ?? path.clone() } else { "" }
+    let commit = std.text.trim(git(root, ["rev-parse", "--verify", "--end-of-options", "${reference}^{commit}"])?)
+    let base = std.text.trim(git(root, ["merge-base", commit, "HEAD"])?)
+    let tracked = git(root, ["diff", "--name-only", "-z", "--relative", "--no-renames", "--no-ext-diff",
+        "--diff-filter=ACMRT", base, "--"])?
+    let untracked = git(root, ["ls-files", "--others", "--exclude-standard", "-z", "--"])?
+    let candidates: Set<str> = []
+    for names in [tracked, untracked] {
+        for name in std.text.split(names, "\x00") {
+            if name == "" { continue }
+            if is_file {
+                if name == leaf { candidates.insert(path.clone()) }
+            } else { candidates.insert(join(root, name)) }
+        }
+    }
+    let changed: Set<str> = []
+    for file in paths {
+        if candidates.contains(file) { changed.insert(file.clone()) }
+    }
+    changed
+}
+
 pub fn read_source(path: str) -> str needs { std.sys.Fs } fails { Error } {
     try { std.sys.Fs.read_text(path)? } catch {
         std.sys.IoError { .. } => fail Error { message: "Cannot read source file $path" }
