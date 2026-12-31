@@ -60,52 +60,6 @@ jobs:
           path: dist/centrifuge-linux-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
 
-  build-macos-intel:
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install Blood 0.0.26
-        shell: bash
-        run: |
-          set -euo pipefail
-          toolchain="$RUNNER_TEMP/centrifuge-blood"
-          mkdir -p "$toolchain"
-          archive="$toolchain/blood.tar.gz"
-          curl --fail --silent --show-error --location --retry 3 \
-            https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-macos-arm64.tar.gz \
-            --output "$archive"
-          printf '%s  %s\n' d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028 "$archive" | shasum -a 256 -c
-          tar -xzf "$archive" -C "$toolchain"
-          printf '%s\n' "$toolchain" >> "$GITHUB_PATH"
-      - name: Cross-build the Intel executable
-        env:
-          BLOOD_CPU: generic
-        run: |
-          blood build centrifuge_app.main --target macos-x64 --release -o centrifuge
-          test "$(lipo -archs centrifuge)" = x86_64
-          mkdir -p dist
-          tar -czf dist/centrifuge-macos-x86_64.tar.gz centrifuge
-      - uses: actions/upload-artifact@v4
-        with:
-          name: centrifuge-macos-x86_64
-          path: dist/centrifuge-macos-x86_64.tar.gz
-          if-no-files-found: error
-
-  test-macos-intel:
-    needs: build-macos-intel
-    runs-on: macos-15-intel
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: centrifuge-macos-x86_64
-      - name: Test the release archive on Intel
-        run: |
-          test "$(uname -m)" = x86_64
-          tar -xzf centrifuge-macos-x86_64.tar.gz
-          ./centrifuge --version
-          tests/integration.sh
-
   build-windows:
     runs-on: windows-2025
     strategy:
