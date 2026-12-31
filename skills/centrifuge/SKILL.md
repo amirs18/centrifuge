@@ -1,6 +1,7 @@
 ---
 name: centrifuge
 description: Use Centrifuge to review or refactor Blood code. Apply when investigating duplication, complex functions, caller impact, dead code, namespace dependencies, or health regressions in a Blood repository.
+license: MIT
 ---
 
 # Analyze Blood code with Centrifuge

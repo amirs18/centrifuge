@@ -169,3 +169,7 @@ See the [repository corpus results](benchmarks/corpus.md) for runs against exter
 Centrifuge is written in Blood. [Fallow](https://github.com/fallow-rs/fallow) and its contributors inspired the code-health workflow, including duplication, dead code, complexity, architecture, and actionable reports.
 
 [Architecture](ARCHITECTURE.md) · [Roadmap](ROADMAP.md) · [JSON schema](docs/report.schema.json) · [Contributing](CONTRIBUTING.md)
+
+## License
+
+Centrifuge and its agent skill are available under the [MIT License](LICENSE).
