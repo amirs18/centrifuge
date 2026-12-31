@@ -13,110 +13,140 @@ priv struct RankedFunction {
 }
 
 priv fn compare_functions(a: RankedFunction, b: RankedFunction) -> std.Ordering {
-    if a.cyclomatic > b.cyclomatic { return .Less }
-    if a.cyclomatic < b.cyclomatic { return .Greater }
-    if a.cognitive > b.cognitive { return .Less }
-    if a.cognitive < b.cognitive { return .Greater }
-    .Equal
+    b.cyclomatic.cmp(a.cyclomatic).then(b.cognitive.cmp(a.cognitive))
+}
+
+priv fn decimal_percent(percent: f64) -> str {
+    let hundredths = (percent * 100.0).round().to_u64()
+    let fraction = hundredths % 100
+    let pad = if fraction < 10 { "0" } else { "" }
+    "${hundredths / 100}.${pad}${fraction}%"
+}
+
+priv fn summary(h: centrifuge.analysis.Health) -> str {
+    """
+    Centrifuge — Blood Code Health
+
+    Project health          ${score(h.overall)}
+    Maintainability         ${score(h.maintainability)}
+    Complexity              ${score(h.complexity)}
+    Duplication health      ${score(h.duplication)}
+    Modularity              ${score(h.modularity)}
+    Dependency health       ${score(h.dependency_health)}
+    Dead code health        ${score(h.dead_code)}
+    Observed code reuse     ${score(h.reuse)}
+    """
+}
+
+priv fn counters(report: centrifuge.analysis.Report) -> str {
+    let t = report.totals
+    """
+    Files analyzed          ${t.files}
+    Functions               ${t.functions}
+    Physical lines          ${t.lines}
+    Code lines              ${t.code_lines}
+    Duplicated lines        ${t.duplicated_lines} (${decimal_percent(t.duplication_percent)})
+    Clone families          ${report.clone_families.len()}
+    Complexity hotspots     ${t.complexity_hotspots}
+    Unused private functions ${report.unused_private_functions}
+    Module dependencies     ${report.graph.dependencies.len()}
+    Circular dependencies   ${report.architecture.cycles.len()}
+    Frontend errors         ${t.parse_errors}
+    """
+}
+
+priv fn show_comparison(comparison: centrifuge.baseline.Comparison, mut out: str) {
+    if comparison.health_delta is .Some(delta) { out.push("Health change           $delta points\n") }
+    out.push("New diagnostics         ${comparison.added_diagnostics.len()}\n")
+    out.push("Resolved diagnostics    ${comparison.removed_diagnostics.len()}\n")
+}
+
+priv fn show_findings(diagnostics: Vec<centrifuge.analysis.Diagnostic>, mut out: str) {
+    if diagnostics.len() == 0 { return }
+    out.push("\nFindings\n")
+    let shown = std.num.min(diagnostics.len(), 20)
+    for i in 0..shown {
+        let d = diagnostics[i]
+        out.push("\n${d.path}:${d.span.start.line}:${d.span.start.column} [${d.severity} ${d.rule_id}] ${d.explanation}\n")
+        out.push("  ${d.remediation}\n  ${d.estimated_impact}\n")
+    }
+    if shown < diagnostics.len() {
+        out.push("\n${diagnostics.len() - shown} additional findings are available in JSON or SARIF.\n")
+    }
+}
+
+priv fn show_complexity(report: centrifuge.analysis.Report, mut out: str) {
+    out.push("\nFunction complexity\n")
+    let ranked: Vec<RankedFunction> = []
+    for file in report.files {
+        for fun in file.functions {
+            ranked.push(RankedFunction {
+                label: "${file.path}:${fun.span.start.line} ${fun.name}", cyclomatic: fun.metrics.cyclomatic,
+                cognitive: fun.metrics.cognitive, depth: fun.metrics.nesting_depth, length: fun.metrics.length,
+            })
+        }
+    }
+    ranked.sort_by(compare_functions)
+    for fun in ranked {
+        out.push("  ${fun.label}  CC ${fun.cyclomatic}, cognitive ${fun.cognitive}, nesting ${fun.depth}, lines ${fun.length}\n")
+    }
+}
+
+priv fn show_reuse(report: centrifuge.analysis.Report, mut out: str) {
+    out.push("\nFunction reuse (resolved source references)\n")
+    out.push("  Single-use private functions: ${report.single_use_private_functions}\n")
+    for symbol in report.symbols {
+        out.push("  ${symbol.module}.${symbol.name}: ${symbol.references} references, ${symbol.calls} calls, ${symbol.callers} known callers, ${symbol.cross_module_calls} cross-module calls\n")
+    }
+}
+
+priv fn show_architecture(report: centrifuge.analysis.Report, mut out: str) {
+    out.push("\nModule dependencies (resolved function references)\n")
+    for module in report.architecture.modules {
+        out.push("  ${module.name}: fan-in ${module.fan_in}, fan-out ${module.fan_out}\n")
+    }
+    for edge in report.graph.dependencies {
+        out.push("  ${edge.source} -> ${edge.target} (${edge.references} references, ${edge.calls} calls)\n")
+    }
+}
+
+priv fn show_dupes(report: centrifuge.analysis.Report, mut out: str) {
+    out.push("\nClone families\n")
+    for family in report.clone_families {
+        out.push("  ${family.kind}, ${family.token_count} tokens, ${family.occurrence_count} occurrences\n")
+        for item in family.occurrences {
+            out.push("    ${item.path}:${item.span.start.line}:${item.span.start.column}–${item.span.end.line}:${item.span.end.column}\n")
+        }
+    }
 }
 
 pub fn text(report: centrifuge.analysis.Report, quiet: bool) -> str {
-    let out: str = "Centrifuge — Blood Code Health\n\n"
-    let h = report.health
-    let t = report.totals
-    out.push("Project health          ${score(h.overall)}\n")
-    out.push("Maintainability         ${score(h.maintainability)}\n")
-    out.push("Complexity              ${score(h.complexity)}\n")
-    out.push("Duplication health      ${score(h.duplication)}\n")
-    out.push("Modularity              ${score(h.modularity)}\n")
-    out.push("Dependency health       ${score(h.dependency_health)}\n")
-    out.push("Dead code health        ${score(h.dead_code)}\n")
-    out.push("Observed code reuse     ${score(h.reuse)}\n\n")
-    out.push("Files analyzed          ${t.files}\n")
-    out.push("Functions               ${t.functions}\n")
-    out.push("Physical lines          ${t.lines}\n")
-    out.push("Code lines              ${t.code_lines}\n")
-    let hundredths = (t.duplication_percent * 100.0).round().to_u64()
-    let fraction = hundredths % 100
-    let pad = if fraction < 10 { "0" } else { "" }
-    out.push("Duplicated lines        ${t.duplicated_lines} (${hundredths / 100}.${pad}${fraction}%)\n")
-    out.push("Clone families          ${report.clone_families.len()}\n")
-    out.push("Complexity hotspots     ${t.complexity_hotspots}\n")
-    out.push("Unused private functions ${report.unused_private_functions}\n")
-    out.push("Module dependencies     ${report.graph.dependencies.len()}\n")
-    out.push("Circular dependencies   ${report.architecture.cycles.len()}\n")
-    out.push("Frontend errors         ${t.parse_errors}\n")
-    if report.comparison is .Some(comparison) {
-        if comparison.health_delta is .Some(delta) { out.push("Health change           $delta points\n") }
-        out.push("New diagnostics         ${comparison.added_diagnostics.len()}\n")
-        out.push("Resolved diagnostics    ${comparison.removed_diagnostics.len()}\n")
-    }
+    let out = "${summary(report.health)}\n\n${counters(report)}\n"
+    if report.comparison is .Some(comparison) { show_comparison(comparison, mut out) }
     if quiet { return out }
-    if report.diagnostics.len() > 0 {
-        out.push("\nFindings\n")
-        let shown: u64 = 0
-        for d in report.diagnostics {
-            if shown == 20 { break }
-            shown += 1
-            out.push("\n${d.path}:${d.span.start.line}:${d.span.start.column} [${d.severity} ${d.rule_id}] ${d.explanation}\n")
-            out.push("  ${d.remediation}\n  ${d.estimated_impact}\n")
-        }
-        if shown < report.diagnostics.len() {
-            out.push("\n${report.diagnostics.len() - shown} additional findings are available in JSON or SARIF.\n")
-        }
-    }
-    if report.scope == "complexity" {
-        out.push("\nFunction complexity\n")
-        let ranked: Vec<RankedFunction> = []
-        for file in report.files {
-            for fun in file.functions {
-                ranked.push(RankedFunction {
-                    label: "${file.path}:${fun.span.start.line} ${fun.name}", cyclomatic: fun.metrics.cyclomatic,
-                    cognitive: fun.metrics.cognitive, depth: fun.metrics.nesting_depth, length: fun.metrics.length,
-                })
-            }
-        }
-        ranked.sort_by(compare_functions)
-        for fun in ranked {
-            out.push("  ${fun.label}  CC ${fun.cyclomatic}, cognitive ${fun.cognitive}, nesting ${fun.depth}, lines ${fun.length}\n")
-        }
-    }
-    if report.scope == "reuse" {
-        out.push("\nFunction reuse (resolved source references)\n")
-        out.push("  Single-use private functions: ${report.single_use_private_functions}\n")
-        for symbol in report.symbols {
-            out.push("  ${symbol.module}.${symbol.name}: ${symbol.references} references, ${symbol.calls} calls, ${symbol.callers} known callers, ${symbol.cross_module_calls} cross-module calls\n")
-        }
-    }
-    if report.scope == "architecture" {
-        out.push("\nModule dependencies (resolved function references)\n")
-        for module in report.architecture.modules {
-            out.push("  ${module.name}: fan-in ${module.fan_in}, fan-out ${module.fan_out}\n")
-        }
-        for edge in report.graph.dependencies {
-            out.push("  ${edge.source} -> ${edge.target} (${edge.references} references, ${edge.calls} calls)\n")
-        }
-    }
-    if report.scope == "dupes" {
-        out.push("\nClone families\n")
-        for family in report.clone_families {
-            out.push("  ${family.kind}, ${family.token_count} tokens, ${family.occurrence_count} occurrences\n")
-            for item in family.occurrences {
-                out.push("    ${item.path}:${item.span.start.line}:${item.span.start.column}–${item.span.end.line}:${item.span.end.column}\n")
-            }
-        }
+    show_findings(report.diagnostics, mut out)
+    match report.scope {
+        "complexity" => show_complexity(report, mut out),
+        "reuse" => show_reuse(report, mut out),
+        "architecture" => show_architecture(report, mut out),
+        "dupes" => show_dupes(report, mut out),
+        _ => {},
     }
     out
 }
 
 pub fn json(report: centrifuge.analysis.Report) -> str { "${std.json.encode(report)}\n" }
 
+priv fn mermaid_escape(byte: u8) -> bool {
+    match byte { '"' | '#' | '<' | '>' | '&' => true, _ => byte < 32 }
+}
+
 priv fn mermaid_label(label: str) -> str {
     let out: str = ""
     let start: u64 = 0
     for i in 0..label.len {
         let byte = label.byte(i)
-        if byte != '"' && byte != '#' && byte != '<' && byte != '>' && byte != '&' && byte >= 32 { continue }
+        if !mermaid_escape(byte) { continue }
         out.push(label[start..i])
         out.push("#${byte.to_u64()};")
         start = i + 1
@@ -125,23 +155,36 @@ priv fn mermaid_label(label: str) -> str {
     out
 }
 
+priv fn module_ids(modules: Vec<str>) -> Map<str, u64> {
+    let ids: Map<str, u64> = []
+    for i in 0..modules.len() { ids.insert(modules[i].clone(), i) }
+    ids
+}
+
+priv fn append_edges(data: centrifuge.symbols.Graph, ids: Map<str, u64>, dot: bool, mut out: str) {
+    for edge in data.dependencies {
+        let from_id = ids.get_cloned(edge.source) ?? 0
+        let to_id = ids.get_cloned(edge.target) ?? 0
+        let label = edge.references
+        if dot { out.push("  n$from_id -> n$to_id [label=\"$label\"];\n") }
+        else { out.push("  n$from_id -->|$label| n$to_id\n") }
+    }
+}
+
+priv fn append_nodes(labels: Vec<str>, dot: bool, mut out: str) {
+    for i in 0..labels.len() {
+        let label = labels[i]
+        if dot { out.push("  n$i [label=${std.json.encode(label)}];\n") }
+        else { out.push("  n$i[\"${mermaid_label(label)}\"]\n") }
+    }
+}
+
 pub fn graph(data: centrifuge.symbols.Graph, format: str) -> str {
     if format == "json" { return "${std.json.encode(data)}\n" }
     let dot = format == "dot"
     let out: str = if dot { "digraph centrifuge {\n" } else { "flowchart LR\n" }
-    let nodes: Map<str, u64> = []
-    for i in 0..data.modules.len() {
-        let label = data.modules[i]
-        nodes.insert(label.clone(), i)
-        if dot { out.push("  n$i [label=${std.json.encode(label)}];\n") }
-        else { out.push("  n$i[\"${mermaid_label(label)}\"]\n") }
-    }
-    for edge in data.dependencies {
-        let from_id = nodes.get_cloned(edge.source) ?? 0
-        let to_id = nodes.get_cloned(edge.target) ?? 0
-        if dot { out.push("  n$from_id -> n$to_id [label=\"${edge.references}\"];\n") }
-        else { out.push("  n$from_id -->|${edge.references}| n$to_id\n") }
-    }
+    append_nodes(data.modules, dot, mut out)
+    append_edges(data, module_ids(data.modules), dot, mut out)
     if dot { out.push("}\n") }
     out
 }

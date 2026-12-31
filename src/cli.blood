@@ -22,35 +22,55 @@ pub struct Options {
 }
 
 pub fn help() -> str {
-    let text: str = "Centrifuge 0.1.5\n\nUsage: centrifuge [check|health|dupes|reuse|complexity|dead-code|architecture|graph|audit|init] [PATH] [OPTIONS]\n\n"
-    text.push("  --path PATH             Analyze a directory or .blood file (default .)\n")
-    text.push("  --format FORMAT         text, json, sarif, or mermaid/dot for graph\n")
-    text.push("  --baseline PATH         Compare against a previous JSON check report\n")
-    text.push("  --cache DIR             Reuse parsed files from this local cache\n")
-    text.push("  --config PATH           Read configuration from this file\n")
-    text.push("  --output PATH           Write the report to a file\n")
-    text.push("  --exclude PATH          Exclude a root-relative path or basename (repeatable)\n")
-    text.push("  --min-severity LEVEL    Filter findings by info, low, medium, or high\n")
-    text.push("  --jobs N                Parallel frontend workers (1–64, default 1)\n")
-    text.push("  --min-tokens N          Clone window size (8–1000000, default 30)\n")
-    text.push("  --fail-under SCORE      Fail when health falls below this score (0–100)\n")
-    text.push("  --quiet                 Show only totals in text output\n")
-    text.push("  --verbose               Show discovery information on stderr\n")
-    text.push("  --no-color              Use plain text (the default)\n")
-    text.push("  -h, --help              Show this help\n")
-    text.push("  -V, --version           Show the version\n")
-    text
+    let text = """
+    Centrifuge 0.1.6
+
+    Usage: centrifuge [check|health|dupes|reuse|complexity|dead-code|architecture|graph|audit|init] [PATH] [OPTIONS]
+
+      --path PATH             Analyze a directory or .blood file (default .)
+      --format FORMAT         text, json, sarif, or mermaid/dot for graph
+      --baseline PATH         Compare against a previous JSON check report
+      --cache DIR             Reuse parsed files from this local cache
+      --config PATH           Read configuration from this file
+      --output PATH           Write the report to a file
+      --exclude PATH          Exclude a root-relative path or basename (repeatable)
+      --min-severity LEVEL    Filter findings by info, low, medium, or high
+      --jobs N                Parallel frontend workers (1–64, default 1)
+      --min-tokens N          Clone window size (8–1000000, default 30)
+      --fail-under SCORE      Fail when health falls below this score (0–100)
+      --quiet                 Show only totals in text output
+      --verbose               Show discovery information on stderr
+      --no-color              Use plain text (the default)
+      -h, --help              Show this help
+      -V, --version           Show the version
+    """
+    "${text}\n"
 }
 
 priv fn command(arg: str) -> bool {
-    arg == "check" || arg == "health" || arg == "dupes" || arg == "complexity" || arg == "audit" ||
-        arg == "reuse" || arg == "dead-code" || arg == "architecture" || arg == "graph" || arg == "init"
+    match arg {
+        "check" | "health" | "dupes" | "complexity" | "audit" |
+        "reuse" | "dead-code" | "architecture" | "graph" | "init" => true,
+        _ => false,
+    }
 }
 
 priv fn value_flag(arg: str) -> bool {
-    arg == "--path" || arg == "--format" || arg == "--output" || arg == "--exclude" ||
-        arg == "--min-severity" || arg == "--min-tokens" || arg == "--fail-under" || arg == "--config" || arg == "--baseline" || arg == "--cache" || arg == "--jobs"
+    match arg {
+        "--path" | "--format" | "--output" | "--exclude" | "--min-severity" |
+        "--min-tokens" | "--fail-under" | "--config" | "--baseline" | "--cache" | "--jobs" => true,
+        _ => false,
+    }
 }
+
+priv fn supported_format(format: str) -> bool {
+    match format { "text" | "json" | "mermaid" | "dot" | "sarif" => true, _ => false }
+}
+
+priv fn graph_format(format: str) -> bool {
+    match format { "mermaid" | "dot" => true, _ => false }
+}
+
 
 priv fn number(flag: str, value: str, lo: u64, hi: u64) -> u64 fails { Error } {
     let n = try { std.num.parse_u64(value)? } catch {
@@ -63,9 +83,8 @@ priv fn number(flag: str, value: str, lo: u64, hi: u64) -> u64 fails { Error } {
 
 priv fn read_flag(mut opts: Options, flag: str, value: str) fails { Error } {
     match flag {
-        "--path" => { opts.path = value.clone() }
         "--format" => {
-            if value != "text" && value != "json" && value != "mermaid" && value != "dot" && value != "sarif" { fail Error { message: "Unsupported report format: $value" } }
+            if !supported_format(value) { fail Error { message: "Unsupported report format: $value" } }
             opts.format = value.clone()
         }
         "--output" => { opts.output = value.clone() }
@@ -84,56 +103,86 @@ priv fn read_flag(mut opts: Options, flag: str, value: str) fails { Error } {
     }
 }
 
+priv struct Arguments {
+    has_path: bool = false,
+    has_command: bool = false,
+    positional_only: bool = false,
+}
+
+priv fn set_path(mut opts: Options, mut state: Arguments, path: str) {
+    opts.path = path.clone()
+    state.has_path = true
+}
+
+priv fn positional(mut opts: Options, mut state: Arguments, arg: str) fails { Error } {
+    if !state.positional_only && !state.has_command && !state.has_path && command(arg) {
+        opts.command = arg.clone()
+        state.has_command = true
+    } else if !state.has_path && arg != "" {
+        set_path(mut opts, mut state, arg)
+    } else {
+        fail Error { message: "Unexpected argument: $arg" }
+    }
+}
+
+priv fn switch(mut opts: Options, mut state: Arguments, arg: str) fails { Error } {
+    match arg {
+        "--" => { state.positional_only = true }
+        "--help" | "-h" => { opts.help = true }
+        "--version" | "-V" => { opts.version = true }
+        "--quiet" => { opts.quiet = true }
+        "--verbose" => { opts.verbose = true }
+        "--no-color" => {}
+        _ => {
+            if std.text.starts_with(arg, "-") { fail Error { message: "Unknown option: $arg" } }
+            positional(mut opts, mut state, arg)?
+        }
+    }
+}
+
+priv fn value_at(args: Vec<str>, i: u64) -> str fails { Error } {
+    if i + 1 < args.len() {
+        let value = args[i + 1]
+        if value != "" && !std.text.starts_with(value, "--") { return value.clone() }
+    }
+    fail Error { message: "Missing value for ${args[i]}" }
+}
+
+priv fn validate(opts: Options) fails { Error } {
+    if opts.help || opts.version { return }
+    if opts.command == "graph" && opts.format == "sarif" {
+        fail Error { message: "SARIF is a findings format. Use graph with json, mermaid, or dot." }
+    }
+    if opts.command != "graph" && graph_format(opts.format) {
+        fail Error { message: "Graph formats require the graph command" }
+    }
+    if opts.baseline != "" && !centrifuge.scan_scope.project(opts.command) {
+        fail Error { message: "Baselines require check, health, or audit" }
+    }
+}
+
+priv fn consume_value(mut opts: Options, mut state: Arguments, flag: str, value: str) fails { Error } {
+    if flag == "--path" {
+        if state.has_path { fail Error { message: "Choose one analysis path" } }
+        set_path(mut opts, mut state, value)
+    } else { read_flag(mut opts, flag, value)? }
+}
+
 pub fn parse(args: Vec<str>) -> Options fails { Error } {
     let opts = Options {}
-    let has_path = false
-    let has_command = false
-    let positional = false
+    let state = Arguments {}
     let i: u64 = 0
     while i < args.len() {
         let arg = args[i]
-        if !positional && arg == "--" {
-            positional = true
-        } else if !positional && value_flag(arg) {
-            if i + 1 >= args.len() || args[i + 1] == "" || std.text.starts_with(args[i + 1], "--") {
-                fail Error { message: "Missing value for $arg" }
-            }
-            if arg == "--path" && has_path { fail Error { message: "Choose one analysis path" } }
+        if state.positional_only {
+            positional(mut opts, mut state, arg)?
+        } else if value_flag(arg) {
+            let value = value_at(args, i)?
+            consume_value(mut opts, mut state, arg, value)?
             i += 1
-            read_flag(mut opts, arg, args[i])?
-            if arg == "--path" { has_path = true }
-        } else if !positional && (arg == "--help" || arg == "-h") {
-            opts.help = true
-        } else if !positional && (arg == "--version" || arg == "-V") {
-            opts.version = true
-        } else if !positional && arg == "--quiet" {
-            opts.quiet = true
-        } else if !positional && arg == "--verbose" {
-            opts.verbose = true
-        } else if !positional && arg == "--no-color" {
-            // Output is always plain text.
-        } else if !positional && std.text.starts_with(arg, "-") {
-            fail Error { message: "Unknown option: $arg" }
-        } else if !positional && !has_command && !has_path && command(arg) {
-            opts.command = arg.clone()
-            has_command = true
-        } else if !has_path && arg != "" {
-            opts.path = arg.clone()
-            has_path = true
-        } else {
-            fail Error { message: "Unexpected argument: $arg" }
-        }
+        } else { switch(mut opts, mut state, arg)? }
         i += 1
     }
-    if !opts.help && !opts.version && opts.command == "graph" && opts.format == "sarif" {
-        fail Error { message: "SARIF is a findings format. Use graph with json, mermaid, or dot." }
-    }
-    if !opts.help && !opts.version && opts.command != "graph" && (opts.format == "mermaid" || opts.format == "dot") {
-        fail Error { message: "Graph formats require the graph command" }
-    }
-    if !opts.help && !opts.version && opts.baseline != "" && opts.command != "check" &&
-        opts.command != "health" && opts.command != "audit" {
-        fail Error { message: "Baselines require check, health, or audit" }
-    }
+    validate(opts)?
     opts
 }

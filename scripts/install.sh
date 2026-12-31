@@ -8,7 +8,7 @@ main() {
         return 2
     fi
     if ! command -v blood >/dev/null 2>&1; then
-        printf '%s\n' 'centrifuge: install Blood first from https://blood-lang.org/' >&2
+        printf '%s\n' 'centrifuge: install Blood first from https://blood.so/' >&2
         return 2
     fi
 
@@ -32,7 +32,7 @@ Package {
 }
 MANIFEST
 
-    blood pkg add github:amirs18/centrifuge@v0.1.5 \
+    blood pkg add github:amirs18/centrifuge@v0.1.6 \
         --path cmd --name centrifuge_cli --caps Fs,Env,Stdio,Scheduler
 
     cli_dir=$(blood pkg info centrifuge_cli --format=tty | sed -n 's/^  cached: //p')

@@ -48,26 +48,33 @@ priv struct Document {
     runs: Vec<Run>,
 }
 
-priv fn uri(path: str) -> str {
-    let absolute = std.text.starts_with(path, "/")
-    let windows = path.len >= 3 && path.byte(1) == ':' && path.byte(2) == '\\'
-    let out = if absolute { "file://".clone() } else if windows { "file:///".clone() } else { "".clone() }
+priv fn windows_path(path: str) -> bool {
+    path.len >= 3 && path.byte(1) == ':' && path.byte(2) == '\\'
+}
+
+priv fn unescaped(b: u8) -> bool {
+    match b { '/' | '-' | '_' | '.' | '~' => true, _ => std.text.is_ascii_alpha(b) || std.text.is_ascii_digit(b) }
+}
+
+priv fn append_encoded(mut out: str, b: u8) {
     let hex = "0123456789ABCDEF"
-    for i in 0..path.len {
-        let b = path.byte(i)
-        if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') ||
-            b == '/' || b == '-' || b == '_' || b == '.' || b == '~' || (windows && i == 1) {
-            out.push(path[i..i + 1])
-        } else if windows && b == '\\' {
-            out.push("/")
-        } else {
-            let hi = (b >> 4u8).to_u64()
-            let lo = (b & 15u8).to_u64()
-            out.push("%")
-            out.push(hex[hi..hi + 1])
-            out.push(hex[lo..lo + 1])
-        }
-    }
+    let hi = (b >> 4u8).to_u64()
+    let lo = (b & 15u8).to_u64()
+    out.push("%${hex[hi..hi + 1]}${hex[lo..lo + 1]}")
+}
+
+priv fn append_uri_byte(mut out: str, path: str, i: u64, windows: bool) {
+    let b = path.byte(i)
+    if unescaped(b) || (windows && i == 1) { out.push(path[i..i + 1]) }
+    else if windows && b == '\\' { out.push("/") }
+    else { append_encoded(mut out, b) }
+}
+
+priv fn uri(path: str) -> str {
+    let windows = windows_path(path)
+    let out = if std.text.starts_with(path, "/") { "file://".clone() }
+        else if windows { "file:///".clone() } else { "".clone() }
+    for i in 0..path.len { append_uri_byte(mut out, path, i, windows) }
     out
 }
 
@@ -91,38 +98,49 @@ priv fn rule_name(id: str) -> str {
     }
 }
 
+priv fn source_region(span: centrifuge.frontend.Span) -> Region {
+    Region { startLine: span.start.line, startColumn: span.start.utf16_column,
+        endLine: span.end.line, endColumn: span.end.utf16_column,
+        byteOffset: span.start.byte, byteLength: span.end.byte - span.start.byte }
+}
+
+priv fn level(severity: str) -> str {
+    match severity { "high" => "error", "medium" => "warning", _ => "note" }
+}
+
+priv fn location(path: str, span: centrifuge.frontend.Span) -> Location {
+    Location { physicalLocation: PhysicalLocation {
+        artifactLocation: ArtifactLocation { uri: uri(path) }, r#region: source_region(span),
+    } }
+}
+
+priv fn result(diagnostic: centrifuge.analysis.Diagnostic) -> Result {
+    let fingerprints: Map<str, str> = []
+    fingerprints.insert("centrifugeFinding/v1", diagnostic.id.clone())
+    Result {
+        ruleId: diagnostic.rule_id.clone(), level: level(diagnostic.severity),
+        message: Message { text: "${diagnostic.explanation}. ${diagnostic.remediation}" },
+        locations: [location(diagnostic.path, diagnostic.span)], partialFingerprints: fingerprints,
+        properties: Properties { confidence: diagnostic.confidence.clone(), evidence: diagnostic.evidence.clone(),
+            estimatedImpact: diagnostic.estimated_impact.clone() },
+    }
+}
+
 pub fn encode(diagnostics: Vec<centrifuge.analysis.Diagnostic>) -> str {
     let rules: Vec<Rule> = []
     let results: Vec<Result> = []
     let seen: Set<str> = []
     for diagnostic in diagnostics {
         let id = diagnostic.rule_id
-        if !seen.contains(id) {
-            seen.insert(id.clone())
+        if seen.insert(id.clone()) {
             rules.push(Rule { id: id.clone(), shortDescription: Message { text: rule_name(id) } })
         }
-        let level = match diagnostic.severity { "high" => "error", "medium" => "warning", _ => "note" }
-        let extent = diagnostic.span
-        let fingerprints: Map<str, str> = []
-        fingerprints.insert("centrifugeFinding/v1", diagnostic.id.clone())
-        results.push(Result {
-            ruleId: id.clone(), level,
-            message: Message { text: "${diagnostic.explanation}. ${diagnostic.remediation}" },
-            locations: [Location { physicalLocation: PhysicalLocation {
-                artifactLocation: ArtifactLocation { uri: uri(diagnostic.path) },
-                r#region: Region { startLine: extent.start.line, startColumn: extent.start.utf16_column,
-                    endLine: extent.end.line, endColumn: extent.end.utf16_column,
-                    byteOffset: extent.start.byte, byteLength: extent.end.byte - extent.start.byte },
-            } }],
-            partialFingerprints: fingerprints,
-            properties: Properties { confidence: diagnostic.confidence.clone(), evidence: diagnostic.evidence.clone(),
-                estimatedImpact: diagnostic.estimated_impact.clone() },
-        })
+        results.push(result(diagnostic))
     }
     let report = Document {
         schema: "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json",
         version: "2.1.0",
-        runs: [Run { tool: Tool { driver: Driver { name: "Centrifuge", version: "0.1.5", rules } }, results }],
+        runs: [Run { tool: Tool { driver: Driver { name: "Centrifuge", version: "0.1.6", rules } }, results }],
     }
     "${std.json.encode(report)}\n"
 }

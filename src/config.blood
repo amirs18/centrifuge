@@ -27,17 +27,21 @@ pub fn decode(text: str) -> Settings fails { Error } {
     let settings = try { std.json.decode<Settings>(text)? } catch {
         std.json.Bad { .. } => fail Error { message: "Invalid configuration JSON or unknown field" }
     }
-    if settings.min_health is .Some(value) && value > 100 {
-        fail Error { message: "min_health must be from 0 through 100" }
-    }
-    if settings.max_duplication_percent is .Some(value) && (value < 0.0 || value > 100.0) {
+    validate(settings)?
+    settings
+}
+
+priv fn incomplete(boundary: Boundary) -> bool {
+    boundary.from_namespace.is_empty() || boundary.to_namespace.is_empty()
+}
+
+priv fn valid_duplication(value: f64) -> bool { !(value < 0.0 || value > 100.0) }
+
+priv fn validate(settings: Settings) fails { Error } {
+    if (settings.min_health ?? 0) > 100 { fail Error { message: "min_health must be from 0 through 100" } }
+    if !valid_duplication(settings.max_duplication_percent ?? 0.0) {
         fail Error { message: "max_duplication_percent must be from 0 through 100" }
     }
     if settings.max_fan_out == 0 { fail Error { message: "max_fan_out must be positive" } }
-    for boundary in settings.forbid_dependencies {
-        if boundary.from_namespace == "" || boundary.to_namespace == "" {
-            fail Error { message: "Dependency rules require both namespace names" }
-        }
-    }
-    settings
+    if settings.forbid_dependencies.any(incomplete) { fail Error { message: "Dependency rules require both namespace names" } }
 }

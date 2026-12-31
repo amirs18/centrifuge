@@ -40,20 +40,7 @@ priv fn spelling_hash(text: str) -> u64 {
     h
 }
 
-priv fn normalized(t: centrifuge.frontend.Token) -> u64 {
-    match t.kind {
-        .Word => 1,
-        .Number => 2,
-        .String => 3,
-        .ByteString => 4,
-        .CString => 5,
-        .Character => 6,
-        .Boolean => 7,
-        _ => spelling_hash(t.text),
-    }
-}
-
-priv fn literal(t: centrifuge.frontend.Token) -> u64 {
+priv fn literal_kind(t: centrifuge.frontend.Token) -> u64 {
     match t.kind {
         .Number => 2,
         .String => 3,
@@ -65,45 +52,27 @@ priv fn literal(t: centrifuge.frontend.Token) -> u64 {
     }
 }
 
-priv fn bind(a: str, b: str, mut forward: Map<str, str>, mut reverse: Map<str, str>) -> bool {
-    if forward.get_cloned(a) is .Some(existing) { return existing == b }
-    if reverse.contains(b) { return false }
-    forward.insert(a.clone(), b.clone())
-    reverse.insert(b.clone(), a.clone())
-    true
+priv fn normalized(t: centrifuge.frontend.Token) -> u64 {
+    if t.kind is .Word { return 1 }
+    let kind = literal_kind(t)
+    if kind > 0 { kind } else { spelling_hash(t.text) }
 }
 
-priv fn matching(files: Vec<centrifuge.frontend.File>, a: Window, b: Window) -> (u64, bool) {
-    let left = files[a.file].tokens
-    let right = files[b.file].tokens
-    let length: u64 = 0
-    let exact = true
-    let limit = if a.file == b.file && b.start < a.end { b.start } else { a.end }
-    let forward: Map<str, str> = []
-    let reverse: Map<str, str> = []
-    while a.start + length < limit && b.start + length < b.end {
-        let x = left[a.start + length]
-        let y = right[b.start + length]
-        if x.kind is .Word && y.kind is .Word {
-            if !bind(x.text, y.text, mut forward, mut reverse) { break }
-        } else {
-            let kind = literal(x)
-            if kind > 0 {
-                if kind != literal(y) { break }
-            } else if y.kind is .Word || x.text != y.text {
-                break
-            }
-        }
-        if x.text != y.text { exact = false }
-        length += 1
-    }
-    (length, exact)
+priv fn same_non_identifier(a: centrifuge.frontend.Token, b: centrifuge.frontend.Token) -> bool {
+    let kind = literal_kind(a)
+    if kind > 0 { return kind == literal_kind(b) }
+    !(b.kind is .Word) && a.text == b.text
+}
+
+priv fn match_limit(a: Window, b: Window) -> u64 {
+    if a.file == b.file && b.start < a.end { b.start } else { a.end }
 }
 
 priv fn operation(text: str) -> bool {
-    text == "=" || text == "if" || text == "for" || text == "while" ||
-        text == "match" || text == "return" || text == "(" || text == "+=" ||
-        text == "?" || text == "+" || text == "-" || text == "*" || text == "/"
+    match text {
+        "=" | "if" | "for" | "while" | "match" | "return" | "(" | "+=" | "?" | "+" | "-" | "*" | "/" => true,
+        _ => false,
+    }
 }
 
 priv fn meaningful(file: centrifuge.frontend.File, start: u64, length: u64) -> bool {
@@ -123,8 +92,7 @@ priv fn covered(file: centrifuge.frontend.File, start: u64, length: u64, mut lin
     let last: u64 = 0
     for i in start..(start + length) {
         let span = file.tokens[i].span
-        let end = if span.end.column == 1 { span.end.line - 1 } else { span.end.line }
-        let first = if last >= span.start.line { last + 1 } else { span.start.line }
+        let (first, end) = centrifuge.frontend.new_lines(span, last)
         if first <= end {
             for line in first..(end + 1) { lines.insert(line) }
             count += end - first + 1
@@ -194,7 +162,7 @@ priv fn match_windows(files: Vec<centrifuge.frontend.File>, positions: Vec<Vec<u
     let right = files[b.file].tokens
     let length: u64 = 0
     let exact = true
-    let limit = if a.file == b.file && b.start < a.end { b.start } else { a.end }
+    let limit = match_limit(a, b)
     if limit - a.start < minimum { return (0, false) }
     while a.start + length < limit && b.start + length < b.end {
         let ai = a.start + length
@@ -203,14 +171,7 @@ priv fn match_windows(files: Vec<centrifuge.frontend.File>, positions: Vec<Vec<u
         let y = right[bi]
         if x.kind is .Word && y.kind is .Word {
             if distance(positions[a.file][ai], ai, a.start) != distance(positions[b.file][bi], bi, b.start) { break }
-        } else {
-            let kind = literal(x)
-            if kind > 0 {
-                if kind != literal(y) { break }
-            } else if y.kind is .Word || x.text != y.text {
-                break
-            }
-        }
+        } else if !same_non_identifier(x, y) { break }
         if x.text != y.text { exact = false }
         length += 1
     }
@@ -234,6 +195,61 @@ priv fn append_seed(mut windows: Map<u64, Bucket>, mut seeds: Vec<Seed>, hash: u
     }
 }
 
+priv fn index_body(file: centrifuge.frontend.File, positions: Vec<u64>, start: u64, end: u64,
+    mut ids: Vec<u64>, mut next: Vec<u64>, mut operation_prefix: Vec<u64>) {
+    let width = end - start
+    for i in start..end {
+        let token = file.tokens[i]
+        ids.push(normalized(token))
+        operation_prefix.push(operation_prefix[i - start] + if operation(token.text) { 1 } else { 0 })
+        next.push(width)
+        let prior = positions[i]
+        if prior > start { next[prior - start - 1] = i - start }
+    }
+}
+
+priv fn initial_hash(positions: Vec<u64>, ids: Vec<u64>, start: u64, minimum: u64) -> u64 {
+    let hash: u64 = 0
+    for i in 0..minimum {
+        let d = distance(positions[start + i], start + i, start)
+        hash = hash.wrapping_mul(BASE).wrapping_add(ids[i].wrapping_add(d.wrapping_mul(DISTANCE_SALT)))
+    }
+    hash
+}
+
+priv fn roll_hash(hash: u64, positions: Vec<u64>, ids: Vec<u64>, next: Vec<u64>, start: u64, i: u64,
+    minimum: u64, powers: Vec<u64>) -> u64 {
+    let entering = i + minimum - 1
+    let exiting = i - 1
+    let hash = hash.wrapping_sub(ids[exiting].wrapping_mul(powers[minimum - 1]))
+    // Only the next occurrence of the outgoing identifier loses its in-window predecessor.
+    let change = next[exiting]
+    if change < entering {
+        let adjustment = (change - exiting).wrapping_mul(DISTANCE_SALT).wrapping_mul(powers[entering - change - 1])
+        hash = hash.wrapping_sub(adjustment)
+    }
+    let d = distance(positions[start + entering], start + entering, start + i)
+    hash.wrapping_mul(BASE).wrapping_add(ids[entering].wrapping_add(d.wrapping_mul(DISTANCE_SALT)))
+}
+
+@derive(Copy)
+priv struct Match { window: Window, length: u64, exact: bool }
+
+priv fn find_match(files: Vec<centrifuge.frontend.File>, positions: Vec<Vec<u64>>, seeds: Vec<Seed>,
+    bucket: Option<Bucket>, current: Window, minimum: u64) -> Option<Match> {
+    let .Some(existing) = bucket else { return .None }
+    let id = existing.head
+    while id != std.u64.MAX {
+        let previous = seeds[id].window
+        let (length, exact) = match_windows(files, positions, previous, current, minimum)
+        if length >= minimum && meaningful(files[current.file], current.start, length) {
+            return .Some(Match { window: previous, length, exact })
+        }
+        id = seeds[id].next
+    }
+    .None
+}
+
 priv fn search_body(files: Vec<centrifuge.frontend.File>, positions: Vec<Vec<u64>>, file: u64,
     start: u64, end: u64, minimum: u64, powers: Vec<u64>,
     mut windows: Map<u64, Bucket>, mut seeds: Vec<Seed>, mut groups: Vec<Group>, mut group_index: Map<str, u64>, mut lines: Vec<Set<u64>>) {
@@ -244,59 +260,29 @@ priv fn search_body(files: Vec<centrifuge.frontend.File>, positions: Vec<Vec<u64
     ids.reserve(width)
     next.reserve(width)
     operation_prefix.reserve(width)
-    for i in start..end {
-        let token = files[file].tokens[i]
-        ids.push(normalized(token))
-        operation_prefix.push(operation_prefix[i - start] + if operation(token.text) { 1 } else { 0 })
-        next.push(width)
-        let prior = positions[file][i]
-        if prior > start { next[prior - start - 1] = i - start }
-    }
-    let hash: u64 = 0
-    for i in 0..minimum {
-        let d = distance(positions[file][start + i], start + i, start)
-        hash = hash.wrapping_mul(BASE).wrapping_add(ids[i].wrapping_add(d.wrapping_mul(DISTANCE_SALT)))
-    }
+    index_body(files[file], positions[file], start, end, mut ids, mut next, mut operation_prefix)
+    let hash = initial_hash(positions[file], ids, start, minimum)
     let skip_until: u64 = 0
     for i in 0..(width - minimum + 1) {
-        if i > 0 {
-            let entering = i + minimum - 1
-            let exiting = i - 1
-            hash = hash.wrapping_sub(ids[exiting].wrapping_mul(powers[minimum - 1]))
-            // Only the next occurrence of the outgoing identifier loses its in-window predecessor.
-            let change = next[exiting]
-            if change < entering {
-                let adjustment = (change - exiting).wrapping_mul(DISTANCE_SALT).wrapping_mul(powers[entering - change - 1])
-                hash = hash.wrapping_sub(adjustment)
-            }
-            let d = distance(positions[file][start + entering], start + entering, start + i)
-            hash = hash.wrapping_mul(BASE).wrapping_add(ids[entering].wrapping_add(d.wrapping_mul(DISTANCE_SALT)))
-        }
+        if i > 0 { hash = roll_hash(hash, positions[file], ids, next, start, i, minimum, powers) }
         // Data-only windows cannot anchor a useful clone. Indexing them opens large buckets
         // of interchangeable literals, even when the full match eventually fails the filter.
         if i < skip_until || operation_prefix[i] == operation_prefix[i + minimum] { continue }
         let current = Window { file, start: start + i, end }
         let bucket = windows.get_cloned(hash)
-        let found = false
-        if bucket is .Some(existing) {
-            let id = existing.head
-            while id != std.u64.MAX {
-                let previous = seeds[id].window
-                let (length, exact) = match_windows(files, positions, previous, current, minimum)
-                if length >= minimum && meaningful(files[file], current.start, length) {
-                    record(files, previous, current, length, exact, mut groups, mut group_index, mut lines)
-                    skip_until = i + length - minimum + 1
-                    found = true
-                    break
-                }
-                id = seeds[id].next
-            }
-        }
-        if !found { append_seed(mut windows, mut seeds, hash, current, bucket) }
+        let candidate = find_match(files, positions, seeds, bucket, current, minimum)
+        if candidate is .Some(found) {
+            record(files, found.window, current, found.length, found.exact, mut groups, mut group_index, mut lines)
+            skip_until = i + found.length - minimum + 1
+        } else { append_seed(mut windows, mut seeds, hash, current, bucket) }
     }
 }
 
-pub fn detect(files: Vec<centrifuge.frontend.File>, minimum: u64) -> Result {
+priv fn preceding_words(files: Vec<centrifuge.frontend.File>, size: u64) -> Vec<Vec<u64>> {
+    files.map { file => if file.problems.is_empty() { previous_positions(file, size) } else { [] } }
+}
+
+priv fn detect_clones(files: Vec<centrifuge.frontend.File>, size: u64, positions: Vec<Vec<u64>>) -> Result {
     let windows: Map<u64, Bucket> = []
     let seeds: Vec<Seed> = []
     let group_index: Map<str, u64> = []
@@ -304,14 +290,9 @@ pub fn detect(files: Vec<centrifuge.frontend.File>, minimum: u64) -> Result {
     let lines: Vec<Set<u64>> = []
     let families: Vec<Family> = []
     let duplicated_lines: u64 = 0
-    let size = if minimum < 8 { 8 } else { minimum }
     let powers: Vec<u64> = [1]
     for i in 1..size { powers.push(powers[i - 1].wrapping_mul(BASE)) }
-    let positions: Vec<Vec<u64>> = []
-    for file in files {
-        lines.push([])
-        positions.push(if file.problems.len() == 0 { previous_positions(file, size) } else { [] })
-    }
+    for _ in files { lines.push([]) }
     for file in 0..files.len() {
         if files[file].problems.len() > 0 { continue }
         for fun in files[file].functions {
@@ -354,54 +335,57 @@ priv fn same_shape(files: Vec<centrifuge.frontend.File>, a: Window, b: Window) -
         let left = files[a.file].tokens[a.start + i]
         let right = files[b.file].tokens[b.start + i]
         if left.kind is .Word && right.kind is .Word { continue }
-        let lit = literal(left)
-        if lit > 0 && lit == literal(right) { continue }
-        if left.text != right.text { return false }
+        if !same_non_identifier(left, right) && left.text != right.text { return false }
     }
     true
 }
 
-pub fn detect_shapes(files: Vec<centrifuge.frontend.File>, minimum: u64) -> Vec<Similarity> {
+priv fn shape_branch(text: str) -> bool {
+    match text { "if" | "match" | "for" | "while" | "catch" | "&&" | "||" => true, _ => false }
+}
+
+priv fn shape_key(file: centrifuge.frontend.File, window: Window) -> Option<u64> {
+    let branches: u64 = 0
+    let hash: u64 = 0
+    for i in window.start..window.end {
+        let token = file.tokens[i]
+        if shape_branch(token.text) { branches += 1 }
+        hash = hash.wrapping_mul(BASE).wrapping_add(normalized(token))
+    }
+    if branches >= 2 { .Some(hash) } else { .None }
+}
+
+priv fn add_shape(files: Vec<centrifuge.frontend.File>, positions: Vec<Vec<u64>>, window: Window,
+    mut keys: Map<u64, Vec<u64>>, mut groups: Vec<ShapeGroup>) {
+    let file = files[window.file]
+    let .Some(hash) = shape_key(file, window) else { return }
+    let length = window.end - window.start
+    if keys.get_view(hash) is .Some(candidates) {
+        for id in candidates {
+            let anchor = groups[id].representative
+            if !same_shape(files, anchor, window) { continue }
+            let (matched, exact) = match_windows(files, positions, anchor, window, length)
+            groups[id].functions.push(occurrence(file, window.start, length, matched == length && exact))
+            if matched < length { groups[id].distinct_bindings = true }
+            return
+        }
+    }
+    keys.push_entry(hash, groups.len())
+    groups.push(ShapeGroup { representative: window, length,
+        functions: [occurrence(file, window.start, length, true)] })
+}
+
+priv fn shapes(files: Vec<centrifuge.frontend.File>, threshold: u64, positions: Vec<Vec<u64>>) -> Vec<Similarity> {
     let keys: Map<u64, Vec<u64>> = []
     let groups: Vec<ShapeGroup> = []
     let result: Vec<Similarity> = []
-    let threshold = if minimum < 20 { 20 } else { minimum }
-    for file_id in 0..files.len() {
-        let file = files[file_id]
+    for id in 0..files.len() {
+        let file = files[id]
         if file.problems.len() > 0 { continue }
         for fun in file.functions {
             let start = fun.opening + 1
-            let end = fun.end
-            let length = end - start
-            if length < threshold { continue }
-            let branches: u64 = 0
-            let hash: u64 = 0
-            for i in start..end {
-                let token = file.tokens[i]
-                if token.text == "if" || token.text == "match" || token.text == "for" || token.text == "while" ||
-                    token.text == "catch" || token.text == "&&" || token.text == "||" { branches += 1 }
-                hash = hash.wrapping_mul(BASE).wrapping_add(normalized(token))
-            }
-            if branches < 2 { continue }
-            let current = Window { file: file_id, start, end }
-            let found = false
-            if keys.get_view(hash) is .Some(candidates) {
-                for id in candidates {
-                    let anchor = groups[id].representative
-                    if !same_shape(files, anchor, current) { continue }
-                    let (matched, exact) = matching(files, anchor, current)
-                    groups[id].functions.push(occurrence(file, start, length, matched == length && exact))
-                    if matched < length { groups[id].distinct_bindings = true }
-                    found = true
-                    break
-                }
-            }
-            if !found {
-                keys.push_entry(hash, groups.len())
-                groups.push(ShapeGroup {
-                    representative: current, length,
-                    functions: [occurrence(file, start, length, true)],
-                })
+            if fun.end - start >= threshold {
+                add_shape(files, positions, Window { file: id, start, end: fun.end }, mut keys, mut groups)
             }
         }
     }
@@ -411,4 +395,21 @@ pub fn detect_shapes(files: Vec<centrifuge.frontend.File>, minimum: u64) -> Vec<
         }
     }
     result
+}
+
+
+pub fn detect(files: Vec<centrifuge.frontend.File>, minimum: u64) -> Result {
+    let size = std.num.max(8, minimum)
+    detect_clones(files, size, preceding_words(files, size))
+}
+
+pub fn detect_shapes(files: Vec<centrifuge.frontend.File>, minimum: u64) -> Vec<Similarity> {
+    let size = std.num.max(20, minimum)
+    shapes(files, size, preceding_words(files, size))
+}
+
+pub fn analyze(files: Vec<centrifuge.frontend.File>, minimum: u64) -> (Result, Vec<Similarity>) {
+    let size = std.num.max(8, minimum)
+    let positions = preceding_words(files, size)
+    (detect_clones(files, size, positions), shapes(files, std.num.max(20, minimum), positions))
 }

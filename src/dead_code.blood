@@ -17,39 +17,69 @@ priv fn entry(file: centrifuge.frontend.File, i: u64, rule: str, explanation: st
 }
 
 priv fn uncertain(token: centrifuge.frontend.Token) -> bool {
-    token.text == "quote" || token.text == "derive" || token.text == "meta" || token.text == "generated" ||
+    centrifuge.frontend.metaprogramming(token.text) ||
         (token.kind is .String && std.text.contains(token.text, "$") && !std.text.starts_with(token.text, "r"))
 }
 
 priv fn note(name: str, mut counts: Map<str, u64>) {
-    let key = if std.text.starts_with(name, "r#") { name[2..name.len].clone() } else { name.clone() }
+    let key = centrifuge.frontend.clean_name(name)
     let count = counts.get_cloned(key) ?? 0
     counts.insert(key, count + 1)
+}
+
+priv fn private_kind(text: str) -> bool {
+    match text { "const" | "struct" | "enum" | "type" => true, _ => false }
+}
+
+priv fn member_name(file: centrifuge.frontend.File, i: u64) -> bool {
+    i + 1 < file.tokens.len() && file.tokens[i + 1].text == "."
+}
+
+priv fn check_declaration(file: centrifuge.frontend.File, i: u64, counts: Map<str, u64>, mut findings: Vec<Finding>) {
+    if file.tokens[i].text != "priv" { return }
+    let kind = file.tokens[i + 1].text
+    if !private_kind(kind) { return }
+    let name_at = i + 2
+    let name = file.tokens[name_at]
+    if !(name.kind is .Word) || counts.get_cloned(name.text) != .Some(1u64) { return }
+    if member_name(file, name_at) { return }
+    findings.push(entry(file, name_at, "CF302", "No source references found for private $kind ${name.text}",
+        "Verify indirect and generated references before removing the declaration.", "Identifier occurs once in scanned source"))
+}
+
+priv fn collect_names(file: centrifuge.frontend.File, mut counts: Map<str, u64>, mut opaque: Set<str>) {
+    for token in file.tokens {
+        if uncertain(token) { opaque.insert(file.module.clone()) }
+        if token.kind is .Word { note(token.text, mut counts) }
+    }
 }
 
 priv fn declarations(files: Vec<centrifuge.frontend.File>, mut findings: Vec<Finding>) {
     let counts: Map<str, u64> = []
     let opaque: Set<str> = []
     for file in files {
-        if file.problems.len() > 0 { return }
-        for token in file.tokens {
-            if uncertain(token) { opaque.insert(file.module.clone()) }
-            if token.kind is .Word { note(token.text, mut counts) }
-        }
+        if !file.problems.is_empty() { return }
+        collect_names(file, mut counts, mut opaque)
     }
     for file in files {
         if opaque.contains(file.module) || file.tokens.len() < 3 { continue }
-        for i in 0..(file.tokens.len() - 2) {
-            if file.tokens[i].text != "priv" { continue }
-            let kind = file.tokens[i + 1].text
-            if kind != "const" && kind != "struct" && kind != "enum" && kind != "type" { continue }
-            let name = file.tokens[i + 2]
-            if !(name.kind is .Word) || counts.get_cloned(name.text) != .Some(1u64) { continue }
-            if i + 3 < file.tokens.len() && file.tokens[i + 3].text == "." { continue }
-            findings.push(entry(file, i + 2, "CF302", "No source references found for private $kind ${name.text}",
-                "Verify indirect and generated references before removing the declaration.", "Identifier occurs once in scanned source"))
-        }
+        for i in 0..(file.tokens.len() - 2) { check_declaration(file, i, counts, mut findings) }
     }
+}
+
+priv fn binding_name(file: centrifuge.frontend.File, i: u64, end: u64) -> Option<u64> {
+    if i + 2 >= end || file.tokens[i].text != "let" { return .None }
+    let name = i + (if file.tokens[i + 1].text == "mut" { 2 } else { 1 })
+    if name + 1 >= end || !(file.tokens[name].kind is .Word) { return .None }
+    match file.tokens[name + 1].text { "=" | ":" => .Some(name), _ => .None }
+}
+
+priv fn report_binding(file: centrifuge.frontend.File, i: u64, counts: Map<str, u64>, mut findings: Vec<Finding>) {
+    let name = file.tokens[i].text
+    if name.starts_with("_") || counts.get_cloned(name) != .Some(1u64) { return }
+    findings.push(entry(file, i, "CF303", "Local binding $name is never read",
+        "Use the binding or remove it while preserving any effects from its initializer.",
+        "Simple let binding with no other identifier occurrences in the function body"))
 }
 
 priv fn unused_bindings(file: centrifuge.frontend.File, fun: centrifuge.frontend.Function, mut findings: Vec<Finding>) {
@@ -59,36 +89,26 @@ priv fn unused_bindings(file: centrifuge.frontend.File, fun: centrifuge.frontend
         let token = file.tokens[i]
         if uncertain(token) { return }
         if token.kind is .Word { note(token.text, mut counts) }
-        if token.text != "let" || i + 2 >= fun.end { continue }
-        let name = i + 1
-        if file.tokens[name].text == "mut" { name += 1 }
-        if name + 1 >= fun.end || !(file.tokens[name].kind is .Word) { continue }
-        let next = file.tokens[name + 1].text
-        if next == "=" || next == ":" { candidates.push(name) }
+        if binding_name(file, i, fun.end) is .Some(name) { candidates.push(name) }
     }
-    for i in candidates {
-        let name = file.tokens[i].text
-        if !std.text.starts_with(name, "_") && counts.get_cloned(name) == .Some(1u64) {
-            findings.push(entry(file, i, "CF303", "Local binding $name is never read",
-                "Use the binding or remove it while preserving any effects from its initializer.", "Simple let binding with no other identifier occurrences in the function body"))
-        }
-    }
+    for i in candidates { report_binding(file, i, counts, mut findings) }
+}
+
+priv fn next_statement(file: centrifuge.frontend.File, i: u64, end: u64) -> Option<u64> {
+    if i >= end { return .None }
+    match file.tokens[i].text { "}" | ";" => .None, _ => .Some(i) }
 }
 
 priv fn after_return(file: centrifuge.frontend.File, first: u64, end: u64) -> Option<u64> {
-    let depth: u64 = 0
-    for i in first..end {
-        let text = file.tokens[i].text
-        if text == "{" || text == "(" || text == "[" {
-            depth += 1
-        } else if text == "}" || text == ")" || text == "]" {
-            if depth == 0 { return .None }
-            depth -= 1
-        } else if depth == 0 && text == ";" {
-            let next = i + 1
-            if next < end && file.tokens[next].text != "}" && file.tokens[next].text != ";" { return .Some(next) }
-            return .None
+    let i = first
+    while i < end {
+        match file.tokens[i].text {
+            "{" | "(" | "[" => { i = file.mates[i] }
+            "}" | ")" | "]" => return .None,
+            ";" => return next_statement(file, i + 1, end),
+            _ => {},
         }
+        i += 1
     }
     .None
 }

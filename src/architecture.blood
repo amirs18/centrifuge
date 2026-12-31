@@ -27,8 +27,7 @@ priv fn finish_order(next: Vec<Vec<u64>>) -> Vec<u64> {
     let finished: Vec<u64> = []
     let stack: Vec<Frame> = []
     for root in 0..next.len() {
-        if visited.contains(root) { continue }
-        visited.insert(root)
+        if !visited.insert(root) { continue }
         stack.push(Frame { node: root })
         while stack.len() > 0 {
             let top = stack.len() - 1
@@ -41,8 +40,7 @@ priv fn finish_order(next: Vec<Vec<u64>>) -> Vec<u64> {
             }
             stack[top].next += 1
             let child = next[node][offset]
-            if !visited.contains(child) {
-                visited.insert(child)
+            if visited.insert(child) {
                 stack.push(Frame { node: child })
             }
         }
@@ -51,29 +49,22 @@ priv fn finish_order(next: Vec<Vec<u64>>) -> Vec<u64> {
     finished
 }
 
+priv fn reverse_reachable(previous: Vec<Vec<u64>>, mut work: std.Worklist) -> Vec<u64> {
+    let group: Vec<u64> = []
+    while work.pop() is .Some(node) {
+        group.push(node)
+        for parent in previous[node] { work.push(parent) }
+    }
+    group
+}
+
 priv fn components(next: Vec<Vec<u64>>, previous: Vec<Vec<u64>>) -> Vec<Vec<u64>> {
     let groups: Vec<Vec<u64>> = []
-    let visited: Set<u64> = []
-    let work: Vec<u64> = []
+    let work = std.Worklist.with_capacity(previous.len())
     for root in finish_order(next) {
-        if visited.contains(root) { continue }
-        let group: Vec<u64> = []
-        visited.insert(root)
-        work.push(root)
-        while work.len() > 0 {
-            let node = work.pop() ?? root
-            group.push(node)
-            for parent in previous[node] {
-                if !visited.contains(parent) {
-                    visited.insert(parent)
-                    work.push(parent)
-                }
-            }
-        }
-        if group.len() > 1 {
-            group.sort()
-            groups.push(group)
-        }
+        if !work.push(root) { continue }
+        let group = reverse_reachable(previous, mut work)
+        if group.len() > 1 { group.sort(); groups.push(group) }
     }
     groups
 }
@@ -82,30 +73,28 @@ priv fn cycle_path(group: Vec<u64>, next: Vec<Vec<u64>>, names: Vec<str>) -> Vec
     let members: Set<u64> = []
     let positions: Map<u64, u64> = []
     let path: Vec<u64> = []
-    let witness: Vec<str> = []
     for node in group { members.insert(node) }
     let node = group[0]
     while !positions.contains(node) {
         positions.insert(node, path.len())
         path.push(node)
-        let selected = node
-        for neighbor in next[node] {
-            if members.contains(neighbor) { selected = neighbor; break }
-        }
-        node = selected
+        node = next[node].find { neighbor => members.contains(neighbor) } ?? node
     }
     let start = positions.get_cloned(node) ?? 0
-    for i in start..path.len() { witness.push(names[path[i]].clone()) }
+    let witness = path.slice(start, path.len()).map { id => names[id].clone() }
     witness.push(names[node].clone())
     witness
 }
 
-pub fn analyze(graph: centrifuge.symbols.Graph) -> Report {
+priv struct Adjacency {
+    next: Vec<Vec<u64>>,
+    previous: Vec<Vec<u64>>,
+}
+
+priv fn adjacency(graph: centrifuge.symbols.Graph) -> Adjacency {
     let index: Map<str, u64> = []
     let next: Vec<Vec<u64>> = []
     let previous: Vec<Vec<u64>> = []
-    let modules: Vec<Module> = []
-    let cycles: Vec<Cycle> = []
     for i in 0..graph.modules.len() {
         index.insert(graph.modules[i].clone(), i)
         next.push([])
@@ -117,28 +106,39 @@ pub fn analyze(graph: centrifuge.symbols.Graph) -> Report {
         next[from_id].push(to_id)
         previous[to_id].push(from_id)
     }
-    for i in 0..graph.modules.len() {
-        next[i].sort()
-        let fan_in = previous[i].len()
-        let fan_out = next[i].len()
-        modules.push(Module {
-            name: graph.modules[i].clone(), fan_in, fan_out,
-            instability: if fan_in + fan_out == 0 { .None } else { .Some(fan_out.to_f64() / (fan_in + fan_out).to_f64()) },
-        })
+    for i in 0..next.len() { next[i].sort() }
+    Adjacency { next, previous }
+}
+
+priv fn instability(fan_in: u64, fan_out: u64) -> Option<f64> {
+    let total = fan_in + fan_out
+    if total == 0 { .None } else { .Some(fan_out.to_f64() / total.to_f64()) }
+}
+
+priv fn modules(names: Vec<str>, edges: Adjacency) -> Vec<Module> {
+    let result: Vec<Module> = []
+    for i in 0..names.len() {
+        let fan_in = edges.previous[i].len()
+        let fan_out = edges.next[i].len()
+        result.push(Module { name: names[i].clone(), fan_in, fan_out, instability: instability(fan_in, fan_out) })
     }
-    for group in components(next, previous) {
-        let names: Vec<str> = []
-        for node in group { names.push(graph.modules[node].clone()) }
-        cycles.push(Cycle { modules: names, witness: cycle_path(group, next, graph.modules) })
+    result
+}
+
+pub fn analyze(graph: centrifuge.symbols.Graph) -> Report {
+    let edges = adjacency(graph)
+    let cycles = components(edges.next, edges.previous).map { group =>
+        Cycle {
+            modules: group.map { node => graph.modules[node].clone() },
+            witness: cycle_path(group, edges.next, graph.modules),
+        }
     }
-    Report { modules, cycles }
+    Report { modules: modules(graph.modules, edges), cycles }
 }
 
 pub fn display_path(path: Vec<str>) -> str {
-    let text: str = ""
-    for label in path {
-        if text.len > 0 { text.push(" -> ") }
-        text.push(label)
-    }
-    text
+    let start: u64 = 0
+    while start < path.len() && path[start] == "" { start += 1 }
+    if start == 0 { return std.text.join(path, " -> ") }
+    std.text.join(path.slice(start, path.len()), " -> ")
 }

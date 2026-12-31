@@ -20,7 +20,7 @@
 With Blood on your `PATH`, install Centrifuge from any directory.
 
 ```sh
-curl -fsSL https://github.com/amirs18/centrifuge/releases/download/v0.1.5/install.sh | sh
+curl -fsSL https://github.com/amirs18/centrifuge/releases/download/v0.1.6/install.sh | sh
 ```
 
 The installer fetches the pinned Blood package, builds it locally, and installs `centrifuge` into `~/.local/bin`. If that directory is already on your `PATH`, run `centrifuge --help` immediately. Otherwise add it once with `export PATH="$HOME/.local/bin:$PATH"`. To choose a different install directory, replace `| sh` with `| sh -s -- /path/to/bin`. [Installer source](scripts/install.sh)
@@ -40,7 +40,7 @@ blood build centrifuge_app.main --release -o centrifuge
 Install the CLI package inside a Blood project. If your manifest sets a `caps` list, include `.Fs`, `.Env`, `.Stdio`, and `.Scheduler`.
 
 ```sh
-blood pkg add github:amirs18/centrifuge@v0.1.5 \
+blood pkg add github:amirs18/centrifuge@v0.1.6 \
   --path cmd --name centrifuge_cli --caps Fs,Env,Stdio,Scheduler
 
 cli="$(blood pkg info centrifuge_cli --format=tty | sed -n 's/^  cached: //p')/bin/centrifuge"
@@ -58,7 +58,7 @@ Blood 0.0.26 adds the package to your project. The one-time runner step builds t
 Add the analysis library on its own when you want to call Centrifuge from Blood code.
 
 ```sh
-blood pkg add github:amirs18/centrifuge@v0.1.5 --path src --name centrifuge
+blood pkg add github:amirs18/centrifuge@v0.1.6 --path src --name centrifuge
 ```
 
 Parse and analyze source text inside your own program. These calls require no host capabilities.

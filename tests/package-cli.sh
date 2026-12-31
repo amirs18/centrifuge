@@ -35,7 +35,7 @@ export PATH="$scratch/no-jq:$PATH"
 test -f "$runner"
 cp package.blood manifest.before
 cp package.lock lock.before
-sh "$runner" --version | grep -Fx 'centrifuge 0.1.5'
+sh "$runner" --version | grep -Fx 'centrifuge 0.1.6'
 sh "$runner" health src --jobs 2 --format json --output report.json
 grep -Fq '"parse_errors":0' report.json
 grep -Fq '"path":"src/main.blood"' report.json
@@ -51,6 +51,6 @@ mkdir outside-project
 (
     cd outside-project
     PATH="$scratch/bin with spaces" centrifuge --version
-) | grep -Fx 'centrifuge 0.1.5'
+) | grep -Fx 'centrifuge 0.1.6'
 cmp manifest.before package.blood
 cmp lock.before package.lock

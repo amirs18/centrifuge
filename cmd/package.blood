@@ -1,6 +1,6 @@
 Package {
     name: "centrifuge_cli"
-    version: "0.1.5"
+    version: "0.1.6"
     caps: [.Fs, .Env, .Stdio, .Scheduler]
     deps: [Dep { name: "centrifuge", caps: [] }]
 }
