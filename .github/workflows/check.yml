@@ -6,20 +6,33 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: x86_64
+            blood_sha256: 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            blood_sha256: 5dfb7513c951b806aa32caf6c2bfedefd07e509571634624f5f27062ad219870
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - name: Install Blood 0.0.26
         shell: bash
+        env:
+          BLOOD_ARCH: ${{ matrix.arch }}
+          BLOOD_SHA256: ${{ matrix.blood_sha256 }}
         run: |
           set -euo pipefail
           toolchain="$RUNNER_TEMP/centrifuge-blood"
           mkdir -p "$toolchain"
           archive="$toolchain/blood.tar.gz"
           curl --fail --silent --show-error --location --retry 3 \
-            https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-x86_64.tar.gz \
+            "https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-${BLOOD_ARCH}.tar.gz" \
             --output "$archive"
-          printf '%s  %s\n' 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6 "$archive" | sha256sum --check
+          printf '%s  %s\n' "$BLOOD_SHA256" "$archive" | sha256sum --check
           tar -xzf "$archive" -C "$toolchain"
           printf '%s\n' "$toolchain" >> "$GITHUB_PATH"
       - name: Check, test and build
@@ -36,11 +49,98 @@ jobs:
           tests/install.sh
           ./centrifuge audit src --quiet
       - name: Package Linux release binary
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
           mkdir -p dist
-          tar -czf dist/centrifuge-linux-x86_64.tar.gz centrifuge
+          tar -czf "dist/centrifuge-linux-${ARCH}.tar.gz" centrifuge
       - uses: actions/upload-artifact@v4
         with:
-          name: centrifuge-linux-x86_64
-          path: dist/centrifuge-linux-x86_64.tar.gz
+          name: centrifuge-linux-${{ matrix.arch }}
+          path: dist/centrifuge-linux-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
+
+  build-windows:
+    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            msvc_arch: amd64
+            target: windows-x64
+          - arch: arm64
+            msvc_arch: arm64
+            target: windows-arm64
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood 0.0.26
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'blood.zip'
+          $toolchain = Join-Path $env:RUNNER_TEMP 'blood'
+          curl.exe -fsSL --retry 3 -o $archive https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-windows-x86_64.zip
+          if ($LASTEXITCODE -ne 0) { throw 'Blood download failed' }
+          if ((Get-FileHash $archive).Hash -ne '99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb') {
+            throw 'Blood archive checksum mismatch'
+          }
+          Expand-Archive $archive $toolchain
+          Join-Path $toolchain 'bin' | Out-File $env:GITHUB_PATH -Append
+      - name: Build and package Windows release binary
+        shell: pwsh
+        env:
+          ARCH: ${{ matrix.arch }}
+          MSVC_ARCH: ${{ matrix.msvc_arch }}
+          BLOOD_TARGET: ${{ matrix.target }}
+          BLOOD_CPU: generic
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -property installationPath
+          & (Join-Path $vs 'Common7/Tools/Launch-VsDevShell.ps1') -Arch $env:MSVC_ARCH -HostArch amd64 -SkipAutomaticLocation
+          blood build centrifuge_app.main --target $env:BLOOD_TARGET --release -o centrifuge.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Blood build failed' }
+          New-Item -ItemType Directory dist | Out-Null
+          Compress-Archive centrifuge.exe "dist/centrifuge-windows-$env:ARCH.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: centrifuge-windows-${{ matrix.arch }}
+          path: dist/centrifuge-windows-${{ matrix.arch }}.zip
+          if-no-files-found: error
+
+  test-windows:
+    needs: build-windows
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            arch: x86_64
+            machine: "0x8664"
+          - runner: windows-11-arm
+            arch: arm64
+            machine: "0xAA64"
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: centrifuge-windows-${{ matrix.arch }}
+      - name: Test the native Windows executable
+        shell: pwsh
+        env:
+          ARCH: ${{ matrix.arch }}
+          PE_MACHINE: ${{ matrix.machine }}
+        run: |
+          Expand-Archive "centrifuge-windows-$env:ARCH.zip" dist
+          $binary = Resolve-Path dist/centrifuge.exe
+          $bytes = [IO.File]::ReadAllBytes($binary)
+          $pe = [BitConverter]::ToInt32($bytes, 0x3c)
+          if ([BitConverter]::ToUInt16($bytes, $pe + 4) -ne [int]$env:PE_MACHINE) {
+            throw "Unexpected PE machine for $env:ARCH"
+          }
+          $report = & $binary health fixtures/clean --format json | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $report.totals.functions -ne 1 -or $report.totals.parse_errors -ne 0) {
+            throw 'Scanning the clean Blood fixture failed'
+          }
+          & $binary audit fixtures/clean --changed-since HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Git-scoped audit failed' }
