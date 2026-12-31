@@ -1,0 +1,145 @@
+diff --git a/app/sides.blood b/app/sides.blood
+index 382ce70..40f9d17 100644
+--- a/app/sides.blood
++++ b/app/sides.blood
+@@ -30,7 +30,7 @@ fn Audible.add(mut a: Audible, device: Option<record.Device>, begin: u64) needs
+ }
+
+ priv fn Audible.finish_side(mut a: Audible, device: Option<record.Device>, begin: u64, move stretches: Vec<Stretch>) needs { audio.Sys } {
+-    for p in audio.split(a.samples[begin..]) { a.parts.push(audio.Part { start: begin + p.start, end: begin + p.end }) }
++    for p in audio.split(a.samples[begin..], audio.LONGEST) { a.parts.push(audio.Part { start: begin + p.start, end: begin + p.end }) }
+     a.sides.push(Side { device, stretches, end: a.samples.len() })
+ }
+
+diff --git a/engine/audio/audio_tests.blood b/engine/audio/audio_tests.blood
+index b4daf85..df3ed49 100644
+--- a/engine/audio/audio_tests.blood
++++ b/engine/audio/audio_tests.blood
+@@ -40,14 +40,14 @@ test "features follow their definition" {
+ test "a part starts at the quietest tenth of a second, and the one before hears two seconds of it" {
+     provide { Sys } {
+         let x = Vec.filled(80 * RATE, 0.5f32)
+-        assert split(x.view_of()[..LONGEST]) == [Part { start: 0, end: LONGEST }]
++        assert split(x.view_of()[..LONGEST], LONGEST) == [Part { start: 0, end: LONGEST }]
+         for i in 0..WINDOW {
+             x[32 * RATE + i] = 0.1
+             x[64 * RATE + i] = 0.1
+             // Quieter still, but a part that started here would leave the one before too long.
+             x[33 * RATE + i] = 0.0
+         }
+-        assert split(x) == [
++        assert split(x, LONGEST) == [
+             Part { start: 0, end: 34 * RATE }
+             Part { start: 32 * RATE, end: 66 * RATE }
+             Part { start: 64 * RATE, end: 80 * RATE }
+@@ -62,7 +62,7 @@ test "the last part is not a short one" {
+             x[31 * RATE + i] = 0.1
+             x[32 * RATE + 5 * WINDOW + i] = 0.0
+         }
+-        assert split(x) == [Part { start: 0, end: 33 * RATE }, Part { start: 31 * RATE, end: LONGEST + WINDOW }]
++        assert split(x, LONGEST) == [Part { start: 0, end: 33 * RATE }, Part { start: 31 * RATE, end: LONGEST + WINDOW }]
+     }
+ }
+
+diff --git a/engine/audio/split.blood b/engine/audio/split.blood
+index a54f822..9506688 100644
+--- a/engine/audio/split.blood
++++ b/engine/audio/split.blood
+@@ -11,14 +11,14 @@ priv const SHORTEST_LAST: u64 = 3 * RATE
+ priv const SEARCH: u64 = 2 * RATE
+ priv const WINDOW: u64 = 1600
+
+-/// Cuts a recording into parts the model takes, none longer than [[LONGEST]]. A part starts at the quietest tenth of a second
++/// Cuts a recording into parts the model takes, none longer than `longest`. A part starts at the quietest tenth of a second
+ /// among the last two seconds in which it can, and the one before ends [[SHARED]] later. A recording too short to have features has
+-/// no parts.
+-pub fn split(samples: [f32]) -> Vec<Part> needs { Sys } {
++/// no parts. `longest` must be greater than [[SHARED]] plus `SEARCH`.
++pub fn split(samples: [f32], longest: u64) -> Vec<Part> needs { Sys } {
+     let parts: Vec<Part> = []
+     let start: u64 = 0
+-    while samples.len() - start > LONGEST {
+-        let latest = std.num.min(start + LONGEST - SHARED, samples.len() - SHORTEST_LAST)
++    while samples.len() - start > longest {
++        let latest = std.num.min(start + longest - SHARED, samples.len() - SHORTEST_LAST)
+         let next = quietest(samples, latest - SEARCH, latest)
+         parts.push(Part { start, end: std.num.min(next + SHARED, samples.len()) })
+         start = next
+diff --git a/engine/engine_tests.blood b/engine/engine_tests.blood
+index 55c4cd7..1328840 100644
+--- a/engine/engine_tests.blood
++++ b/engine/engine_tests.blood
+@@ -95,13 +95,13 @@ test "each recording is made as it asks, whatever became of the one before" {
+         let samples: Vec<f32> = [random(mut state) - 0.5 for _ in 0..44 * audio.RATE]
+         let prompt: [u32] = [11, 12, 13, 14, 15, 16]
+         assert e.hear(chips.M4_PRO, .None, [], [], prompt, schedule.Progress.new())?.said.is_empty()
+-        let heard = e.hear(chips.M4_PRO, .None, samples, audio.split(samples), prompt, schedule.Progress.new())?
++        let heard = e.hear(chips.M4_PRO, .None, samples, audio.split(samples, audio.LONGEST), prompt, schedule.Progress.new())?
+         let right = texts(heard)
+         // With random weights no text ends, so the engine hears pieces of a part until they are short, and still all of the sound.
+         assert heard.said[0].split && heard.said[0].part.start == 0 && heard.said[heard.said.len() - 1].part.end == samples.len()
+         for i in 1..heard.said.len() { assert heard.said[i].part.start == heard.said[i - 1].part.end }
+         // It begins later than it was asked if words of the one before were said in the sound that they share.
+-        let (asked, begins) = (audio.split(samples)[1].start, [s.part.start for s in heard.said if s.number == 1][0])
++        let (asked, begins) = (audio.split(samples, audio.LONGEST)[1].start, [s.part.start for s in heard.said if s.number == 1][0])
+         assert asked <= begins && begins <= asked + audio.SHARED
+         let last: u64 = 0
+         for said in heard.said {
+@@ -117,14 +117,14 @@ test "each recording is made as it asks, whatever became of the one before" {
+         for _ in 0..8 { long.append_copy(samples) }
+         let progress = schedule.Progress.new()
+         progress.stop.store(true, .Relaxed)
+-        let stopped = try { let _ = e.hear(chips.M4_PRO, .None, long, audio.split(long), prompt, progress)?; false } catch { Stopped {} => true, _ => ? }
++        let stopped = try { let _ = e.hear(chips.M4_PRO, .None, long, audio.split(long, audio.LONGEST), prompt, progress)?; false } catch { Stopped {} => true, _ => ? }
+         assert stopped && progress.encoded.load(.Relaxed) == 0
+-        assert texts(e.hear(chips.M4_PRO, .None, samples, audio.split(samples), prompt, schedule.Progress.new())?) == right
++        assert texts(e.hear(chips.M4_PRO, .None, samples, audio.split(samples, audio.LONGEST), prompt, schedule.Progress.new())?) == right
+
+         // With both units, of which one fails, and then with the GPU alone.
+         let pretended = neural.pretended(gpu, neural.SECTION)?
+-        let failed = try { let _ = e.hear(chips.M4_PRO, .Some(pretended), samples, audio.split(samples), prompt, schedule.Progress.new())?; false } catch { neural.Error { .. } => true, _ => ? }
+-        assert failed && texts(e.hear(chips.M4_PRO, .None, samples, audio.split(samples), prompt, schedule.Progress.new())?) == right
++        let failed = try { let _ = e.hear(chips.M4_PRO, .Some(pretended), samples, audio.split(samples, audio.LONGEST), prompt, schedule.Progress.new())?; false } catch { neural.Error { .. } => true, _ => ? }
++        assert failed && texts(e.hear(chips.M4_PRO, .None, samples, audio.split(samples, audio.LONGEST), prompt, schedule.Progress.new())?) == right
+     }
+ }
+
+diff --git a/engine/main.blood b/engine/main.blood
+index 419cc31..f4efd15 100644
+--- a/engine/main.blood
++++ b/engine/main.blood
+@@ -184,7 +184,7 @@ priv fn answer(mut engine: Engine, m: model.Model, r: Request, samples: [f32], s
+     let prompt = m.prompt(r.language, r.mode)?
+     let start = std.perf.now_ns()
+     // Nobody else holds the progress, so nobody stops it.
+-    let parts = audio.split(samples)
++    let parts = audio.split(samples, audio.LONGEST)
+     let shared = if settings.uses_neural(parts) { settings.shared() } else { settings }
+     let heard = engine.hear(shared, encoder, samples, parts, prompt, schedule.Progress.new()) catch { Stopped {} => return, _ => ? }
+     let texts: Vec<str> = [said.text() for said in heard.said]
+diff --git a/engine/measure/main.blood b/engine/measure/main.blood
+index c8004e7..74e3125 100644
+--- a/engine/measure/main.blood
++++ b/engine/measure/main.blood
+@@ -113,7 +113,7 @@ priv fn run(o: Options) needs { neural.Sys, metal.Sys, audio.Sys, std.Unsafe, st
+         std.sys.Stdio.eprintln("$file, ${samples.len() / audio.RATE} s")
+         for _ in 0..o.rounds {
+             let start = metal.now()
+-            let heard = e.hear(settings, opened, samples, audio.split(samples), prompt, schedule.Progress.new()) catch { vein.Stopped {} => return, _ => ? }
++            let heard = e.hear(settings, opened, samples, audio.split(samples, audio.LONGEST), prompt, schedule.Progress.new()) catch { vein.Stopped {} => return, _ => ? }
+             let end = metal.now()
+             summary(heard.trace, heard.tokens, start, end)
+             std.sys.Stdio.write_out("${std.json.encode(timeline(heard.trace, file, heard.tokens, start, end))}\n")?
+diff --git a/engine/tuning.blood b/engine/tuning.blood
+index dd58b56..8102f0f 100644
+--- a/engine/tuning.blood
++++ b/engine/tuning.blood
+@@ -19,7 +19,7 @@ pub fn Clip.open(m: model.Model, folder: str) -> Clip
+
+ /// The engine has to cut the sound where one text ends and the next begins.
+ fn Clip.of(move samples: Vec<f32>, move texts: Vec<str>, move prompt: Vec<u32>) -> Clip needs { audio.Sys } fails { model.Error } {
+-    let parts = audio.split(samples)
++    let parts = audio.split(samples, audio.LONGEST)
+     if texts.len() != parts.len() { fail model.Error { what: "the clip has ${texts.len()} texts for ${parts.len()} parts" } }
+     Clip { samples, parts, texts, prompt }
+ }

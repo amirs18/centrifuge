@@ -13,6 +13,8 @@
   <a href="benchmarks/agents/README.md">Agent benchmarks</a>
 </p>
 
+[Try the Vein caller-lookup demo](docs/vein-callers.md) to see how Centrifuge helps review a signature change.
+
 ![Terminal demo of the one-command install, Centrifuge scanning its own Blood source, and a JSON clone report with a coding-agent prompt](docs/demo.gif)
 
 [![Listed on blood.so](https://blood.so/badges/amirs18--centrifuge.svg)](https://blood.so/project/amirs18--centrifuge/)
