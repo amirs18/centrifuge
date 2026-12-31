@@ -27,7 +27,7 @@ curl -fsSL https://github.com/amirs18/centrifuge/releases/download/v0.1.7/instal
 
 The installer fetches the pinned Blood package, builds it locally, and installs `centrifuge` into `~/.local/bin`. If that directory is already on your `PATH`, run `centrifuge --help` immediately. Otherwise add it once with `export PATH="$HOME/.local/bin:$PATH"`. To choose a different install directory, replace `| sh` with `| sh -s -- /path/to/bin`. [Installer source](scripts/install.sh)
 
-Download and extract the native archive for macOS ARM64, Linux x86-64 or ARM64, or Windows x86-64 or ARM64. Run `./centrifuge --help` on macOS or Linux, or `.\centrifuge.exe --help` in Windows PowerShell. The release includes SHA-256 checksums for the archives. [GitHub releases](https://github.com/amirs18/centrifuge/releases/latest)
+Download and extract the native archive for macOS 15 or later, Linux, or Windows. Each platform has ARM64 and x86-64 builds. Run `./centrifuge --help` on macOS or Linux, or `.\centrifuge.exe --help` in Windows PowerShell. The release includes SHA-256 checksums for the archives. [GitHub releases](https://github.com/amirs18/centrifuge/releases/latest)
 
 Build from source with Blood 0.0.26.
 
