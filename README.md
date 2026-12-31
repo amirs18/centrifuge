@@ -8,12 +8,14 @@
 
 <p align="center">
   <a href="https://github.com/amirs18/centrifuge/releases/latest">Download</a> ·
-  <a href="https://blood.so/project/amirs18--centrifuge/">Blood.so</a> ·
+  <a href="#use-it-with-a-coding-agent">Agent skill</a> ·
   <a href="docs/metrics.md">Metrics</a> ·
   <a href="benchmarks/agents/README.md">Agent benchmarks</a>
 </p>
 
 ![Terminal demo of the one-command install, Centrifuge scanning its own Blood source, and a JSON clone report with a coding-agent prompt](docs/demo.gif)
+
+[![Listed on blood.so](https://blood.so/badges/amirs18--centrifuge.svg)](https://blood.so/project/amirs18--centrifuge/)
 
 ## Install
 
@@ -94,6 +96,15 @@ pub fn main() -> u8 {
 The default command is `check`. Commands accept directories or individual `.blood` files. Repeat `--exclude` for root-relative paths or basenames. Exit codes are **0** for success, **1** for a failed gate, and **2** for execution or frontend errors. The structural frontend provides analysis metrics. Use `blood check` to validate language correctness.
 
 ## Use it with a coding agent
+
+Install the Centrifuge skill for your agent.
+
+```sh
+npx skills add amirs18/centrifuge --skill centrifuge
+```
+
+The skill covers clone review, caller lookup, and before-and-after verification. It uses the Centrifuge CLI installed above. [Read the skill](skills/centrifuge/SKILL.md)
+
 
 Generate a JSON report for the agent. The fixture below produces one clone family with source locations.
 
